@@ -243,3 +243,4 @@ venv312/
 
 #dont need this corresponds to lgbm model version 4.6.0
 precipitation/inference/model_package
+logs/

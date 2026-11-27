@@ -18,7 +18,9 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     RAIN_MODEL_DIR=/app/model_store/rain \
     PORT=8000 \
     OMP_NUM_THREADS=1 \
-    OPENBLAS_NUM_THREADS=1
+    OPENBLAS_NUM_THREADS=1 \
+    PREDICTION_LOG_PATH=/app/logs/predictions.jsonl \
+    DRIFT_REPORT_DIR=/app/reports/monitoring
 
 WORKDIR /app
 
@@ -34,6 +36,7 @@ RUN pip install --no-cache-dir -r requirements-api.txt
 # Only the code the API needs (no notebooks, no training scripts, no data)
 COPY src/api src/api
 COPY src/climate_models src/climate_models
+COPY src/monitoring src/monitoring
 
 # The four champion models, rain included, downloaded from the registry before the build
 # (src/api/download_models.py). The repo's rain_package/ is NOT used in the image.
@@ -43,7 +46,8 @@ COPY model_store model_store
 RUN python -m api.smoke_test
 
 # Do not run as root inside the container
-RUN useradd --create-home appuser && chown -R appuser /app
+RUN mkdir -p /app/logs /app/reports/monitoring \
+    && useradd --create-home appuser && chown -R appuser /app
 USER appuser
 
 EXPOSE 8000

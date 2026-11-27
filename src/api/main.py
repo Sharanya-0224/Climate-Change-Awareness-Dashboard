@@ -12,17 +12,23 @@ Endpoints
   POST /predict/india_temperature    Model 3: temperature anomaly for a place, month and CO2 level
   POST /predict/co2_growth           Model 2: yearly CO2 rise from emissions and El Nino
   POST /predict/country_emissions    Model 1: a country's emissions from population and income change
+  GET  /metrics                      numbers for Prometheus (monitoring, hidden from /docs)
+
+Monitoring (Phase 3): every climate prediction is written to the prediction log
+(monitoring/prediction_log.py) and every request is counted and timed (monitoring/metrics.py).
 
 Every answer says which model and version produced it (traceability).
 """
 import os
+import re
 import sys
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import RedirectResponse
+from fastapi.responses import RedirectResponse, Response
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))   # .../src, so climate_models imports
 
@@ -41,11 +47,16 @@ except Exception as e:
 from api.schemas import (CO2GrowthRequest, CO2GrowthResponse, CountryEmissionsRequest,
                          CountryEmissionsResponse, HealthResponse, IndiaTemperatureRequest,
                          IndiaTemperatureResponse)
+from monitoring import metrics, prediction_log
+from monitoring.logging_setup import get_logger, setup_logging
+
+log = get_logger("api")
 
 
 @asynccontextmanager
 async def lifespan(app):
-    # Runs once when the server starts: load the champion models.
+    # Runs once when the server starts: set up logging, load the champion models.
+    setup_logging()
     if os.getenv("API_SKIP_MODEL_LOAD") != "1":
         model_store.load_all()
         if rain is None:
@@ -77,6 +88,27 @@ app.add_middleware(
 )
 
 
+# ---- Monitoring: every request is counted and timed for Prometheus ----
+@app.middleware("http")
+async def count_and_time_requests(request: Request, call_next):
+    start = time.perf_counter()
+    status = 500                       # if the app crashes, the request counts as an error
+    try:
+        response = await call_next(request)
+        status = response.status_code
+        return response
+    finally:
+        metrics.observe_request(request.url.path, status, time.perf_counter() - start)
+
+
+@app.get("/metrics", include_in_schema=False)
+def prometheus_metrics():
+    """Numbers for Prometheus, as plain text. Hidden from /docs: it is for the monitoring
+    system, not for users. It contains no personal data, only counts, times and versions."""
+    body, content_type = metrics.metrics_response()
+    return Response(content=body, media_type=content_type)
+
+
 # Rain routes: /rain/forecast, /rain/predict, /rain/model-info
 if rain is not None:
     app.include_router(rain.router, prefix="/rain")
@@ -90,6 +122,33 @@ def _rain_info():
     version = None if status["version"] is None else str(status["version"])
     return {"name": status["name"], "version": version,
             "source": "rain package" if status["loaded"] else "not loaded"}
+
+
+def _all_models():
+    """Every model and its version. /health and /metrics (model_info) both use this,
+    so they can never disagree about which version is being served."""
+    return {**model_store.info(), "rain": _rain_info()}
+
+
+metrics.set_model_info_provider(lambda: {k: v["version"] for k, v in _all_models().items()})
+
+_SCENARIO = re.compile(r"^[a-z0-9_-]{1,32}$")
+
+
+def _scenario(request):
+    """The X-Scenario label sent by simulate.py (normal / drift). Anything that is not a
+    short simple word is ignored, so nothing odd can be written into the log."""
+    value = (request.headers.get("x-scenario") or "").strip().lower()
+    return value if _SCENARIO.match(value) else None
+
+
+def _log(key, info, endpoint, req, output, flags, start, request, status="ok"):
+    """Write one line to the prediction log (never raises)."""
+    prediction_log.log_prediction(
+        model=key, version=info["version"], endpoint=endpoint,
+        inputs=req.model_dump(exclude_none=True), output=output, flags=flags,
+        latency_ms=(time.perf_counter() - start) * 1000, status=status,
+        scenario=_scenario(request))
 
 
 def _model(key):
@@ -112,28 +171,39 @@ def root():
 
 @app.get("/health", response_model=HealthResponse)
 def health():
-    models = {**model_store.info(), "rain": _rain_info()}
+    models = _all_models()
     all_ok = model_store.all_loaded() and models["rain"]["source"] != "not loaded"
     return {"status": "ok" if all_ok else "degraded", "models": models}
 
 
 @app.post("/predict/india_temperature", response_model=IndiaTemperatureResponse)
-def india_temperature(req: IndiaTemperatureRequest):
+def india_temperature(req: IndiaTemperatureRequest, request: Request):
+    start = time.perf_counter()
     model, info = _model("m3")
     try:
         result = service.predict_india_temperature(model, **req.model_dump())
     except ValueError as e:
+        _log("m3", info, "/predict/india_temperature", req, None, {}, start, request, status="error")
         raise HTTPException(status_code=422, detail=str(e))
+    _log("m3", info, "/predict/india_temperature", req, result["anomaly_degc"],
+         {"beyond_training_range": result["beyond_training_range"]}, start, request)
     return {**result, **_served(info)}
 
 
 @app.post("/predict/co2_growth", response_model=CO2GrowthResponse)
-def co2_growth(req: CO2GrowthRequest):
+def co2_growth(req: CO2GrowthRequest, request: Request):
+    start = time.perf_counter()
     model, info = _model("m2")
-    return {**service.predict_co2_growth(model, **req.model_dump()), **_served(info)}
+    result = service.predict_co2_growth(model, **req.model_dump())
+    _log("m2", info, "/predict/co2_growth", req, result["co2_growth_ppm"], {}, start, request)
+    return {**result, **_served(info)}
 
 
 @app.post("/predict/country_emissions", response_model=CountryEmissionsResponse)
-def country_emissions(req: CountryEmissionsRequest):
+def country_emissions(req: CountryEmissionsRequest, request: Request):
+    start = time.perf_counter()
     model, info = _model("m1")
-    return {**service.predict_country_emissions(model, **req.model_dump()), **_served(info)}
+    result = service.predict_country_emissions(model, **req.model_dump())
+    _log("m1", info, "/predict/country_emissions", req, result["co2_mt"],
+         {"beyond_tested_horizon": result["beyond_tested_horizon"]}, start, request)
+    return {**result, **_served(info)}

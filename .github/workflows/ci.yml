@@ -79,6 +79,7 @@ jobs:
           echo
           curl -sf "http://127.0.0.1:8000/rain/forecast?lat=26.9&lon=75.8"
           echo
+          curl -sf http://127.0.0.1:8000/metrics | grep -E '^(api_requests_total|model_info)'
 
       # ---- CD part 1: publish the image that just passed every check ----
       - name: Log in to Docker Hub

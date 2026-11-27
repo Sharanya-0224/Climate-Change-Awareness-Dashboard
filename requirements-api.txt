@@ -10,3 +10,5 @@ scipy==1.13.1
 # Rain model: a LightGBM booster file, saved with this version (rain_package/metadata.json)
 lightgbm==4.7.0
 PyYAML==6.0.3
+# Monitoring: the /metrics endpoint that Prometheus reads
+prometheus-client==0.26.0

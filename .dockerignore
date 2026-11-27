@@ -18,3 +18,4 @@ tests
 *.ipynb
 *.zip
 rain_package
+logs/

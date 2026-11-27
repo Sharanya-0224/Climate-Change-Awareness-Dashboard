@@ -23,3 +23,5 @@ cartopy
 geopandas
 lightgbm==4.7.0
 dagshub==0.7.2
+evidently==0.7.23
+prometheus-client==0.26.0
