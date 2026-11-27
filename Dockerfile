@@ -35,11 +35,9 @@ RUN pip install --no-cache-dir -r requirements-api.txt
 COPY src/api src/api
 COPY src/climate_models src/climate_models
 
-# The champion models, downloaded from the registry before the build
+# The four champion models, rain included, downloaded from the registry before the build
+# (src/api/download_models.py). The repo's rain_package/ is NOT used in the image.
 COPY model_store model_store
-
-# The rain model package, which lives in the repo (model file, normals, lookup, metadata)
-COPY rain_package model_store/rain
 
 # Fail the build if the models do not load and predict with these library versions
 RUN python -m api.smoke_test
