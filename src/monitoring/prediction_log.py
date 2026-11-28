@@ -20,6 +20,9 @@ What is NOT stored: no IP addresses, no names, no secrets. The inputs are
 climate numbers only. `scenario` is a label sent by simulate.py (header
 X-Scenario) so a demo can tell its normal and drifted traffic apart.
 
+On Render the file is deleted at every restart, so when LOKI_URL, LOKI_USER and
+LOKI_TOKEN are set the same record is also sent to Loki (monitoring/loki.py).
+
 Where: PREDICTION_LOG_PATH (default logs/predictions.jsonl). The logs/ folder is
 in .gitignore: it is runtime data, not code.
 
@@ -79,6 +82,12 @@ def log_prediction(model, version, endpoint, inputs, output, flags=None,
             f.write(line + "\n")
     except Exception as e:                       # a full disk must not stop predictions
         log.warning("could not write prediction log: %s: %s", e.__class__.__name__, e)
+
+    try:                                         # a copy to Loki, if configured (Render)
+        from monitoring import loki
+        loki.send_prediction(record)             # only queues it; a background thread sends
+    except Exception:
+        pass
 
     try:                                         # the same answer, as numbers for Prometheus
         from monitoring import metrics
