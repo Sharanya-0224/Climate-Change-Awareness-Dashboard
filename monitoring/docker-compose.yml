@@ -1,0 +1,72 @@
+# Local monitoring stack (Phase 3): the API + Prometheus + Grafana.
+#
+#   cd monitoring
+#   docker compose up -d --build      # first time, or after code changes
+#   docker compose ps                 # all three should be "running" / "healthy"
+#   docker compose down               # stop (the logs and dashboards stay)
+#
+# Before the first start (from the repo root):
+#   python3 src/api/download_models.py      # fills model_store/, same as for docker build
+#   mkdir -p logs reports/monitoring
+#
+# Then:
+#   API          http://127.0.0.1:8000/docs     (and /metrics)
+#   Prometheus   http://127.0.0.1:9090          (Status -> Targets: "climate-api" should be UP)
+#   Grafana      http://127.0.0.1:3000          (dashboard "Climate MLOps")
+#
+# Why local only: Render's free tier runs one container and wipes its disk on every
+# restart, so the prediction log and the dashboards would not survive there. The live
+# API on Render still serves /metrics; this stack is where drift is demonstrated.
+# Ports are bound to 127.0.0.1, so nothing here is reachable from other computers.
+
+services:
+  api:
+    build:
+      context: ..                      # the repo root (where the Dockerfile is)
+      dockerfile: Dockerfile
+    image: climate-api:local
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      # the prediction log is written to the laptop, so drift_check.py can read it
+      - ../logs:/app/logs
+      # drift results written by drift_check.py; the API only reads them (for /metrics)
+      - ../reports/monitoring:/app/reports/monitoring:ro
+    restart: unless-stopped
+
+  prometheus:
+    image: prom/prometheus:v2.53.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=15d
+    ports:
+      - "127.0.0.1:9090:9090"
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    depends_on:
+      - api
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:11.1.0
+    ports:
+      - "127.0.0.1:3000:3000"
+    environment:
+      # local demo: anyone on this laptop can VIEW without logging in;
+      # editing needs the admin login (password from your shell, "admin" if unset)
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/climate_mlops.json
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    depends_on:
+      - prometheus
+    restart: unless-stopped
+
+volumes:
+  prometheus-data:
+  grafana-data:

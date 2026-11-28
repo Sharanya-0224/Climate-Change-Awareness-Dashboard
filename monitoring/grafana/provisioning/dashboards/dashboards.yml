@@ -1,0 +1,9 @@
+# Grafana loads every dashboard JSON file in /var/lib/grafana/dashboards at start-up.
+apiVersion: 1
+providers:
+  - name: climate
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false
+    options:
+      path: /var/lib/grafana/dashboards
