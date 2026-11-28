@@ -102,9 +102,13 @@ async def count_and_time_requests(request: Request, call_next):
 
 
 @app.get("/metrics", include_in_schema=False)
-def prometheus_metrics():
+def prometheus_metrics(request: Request):
     """Numbers for Prometheus, as plain text. Hidden from /docs: it is for the monitoring
-    system, not for users. It contains no personal data, only counts, times and versions."""
+    system, not for users. It contains no personal data, only counts, times and versions.
+    When METRICS_TOKEN is set (on Render), it needs "Authorization: Bearer <token>"."""
+    if not metrics.metrics_allowed(request.headers.get("authorization")):
+        raise HTTPException(status_code=401, detail="metrics need a valid token",
+                            headers={"WWW-Authenticate": "Bearer"})
     body, content_type = metrics.metrics_response()
     return Response(content=body, media_type=content_type)
 

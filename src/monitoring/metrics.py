@@ -45,6 +45,7 @@ The three drift numbers come from drift_check.py, which runs as a separate progr
 on the laptop. It writes reports/monitoring/<model>/drift_latest.json, and this file
 reads those files every time Prometheus asks, so the API never has to run Evidently.
 """
+import hmac
 import json
 import os
 from pathlib import Path
@@ -198,6 +199,22 @@ try:
     REGISTRY.register(_collector)
 except ValueError:          # already registered (module imported twice in one process)
     pass
+
+
+def metrics_allowed(authorization_header):
+    """Who may read /metrics.
+
+    METRICS_TOKEN not set (laptop, docker compose, CI): everyone, as before.
+    METRICS_TOKEN set (Render): only requests with the header
+        Authorization: Bearer <the token>
+    Grafana Cloud refuses to scrape a page without a password, and the token means
+    strangers cannot read our traffic numbers. compare_digest compares in constant
+    time, so the token cannot be guessed letter by letter from response times."""
+    token = os.getenv("METRICS_TOKEN", "")
+    if not token:
+        return True
+    expected = f"Bearer {token}"
+    return hmac.compare_digest((authorization_header or "").encode(), expected.encode())
 
 
 def metrics_response():

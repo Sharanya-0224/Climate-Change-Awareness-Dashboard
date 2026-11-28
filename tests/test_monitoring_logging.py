@@ -181,3 +181,35 @@ def test_metrics_endpoint_serves_prometheus_text(client):
     assert 'model_prediction_mean{model="m2"}' in r.text
     assert "/metrics" not in client.get("/openapi.json").text        # hidden from the public docs
 
+
+
+# ---------------------------------------------------------------- /metrics password (METRICS_TOKEN)
+def test_metrics_is_open_when_no_token_is_set(client, monkeypatch):
+    monkeypatch.delenv("METRICS_TOKEN", raising=False)       # laptop, docker compose, CI
+    assert client.get("/metrics").status_code == 200
+
+
+def test_metrics_needs_the_right_token_when_one_is_set(client, monkeypatch):
+    monkeypatch.setenv("METRICS_TOKEN", "test-token-123")     # like on Render
+    assert client.get("/metrics").status_code == 401
+    assert client.get("/metrics", headers={"Authorization": "Bearer wrong"}).status_code == 401
+    assert client.get("/metrics", headers={"Authorization": "test-token-123"}).status_code == 401
+    ok = client.get("/metrics", headers={"Authorization": "Bearer test-token-123"})
+    assert ok.status_code == 200 and "api_requests_total" in ok.text
+    assert client.get("/health").status_code == 200           # nothing else is locked
+
+
+def test_token_check_without_the_api():
+    import os
+    from monitoring import metrics
+    old = os.environ.pop("METRICS_TOKEN", None)
+    try:
+        assert metrics.metrics_allowed(None) is True
+        os.environ["METRICS_TOKEN"] = "abc"
+        assert metrics.metrics_allowed("Bearer abc") is True
+        assert metrics.metrics_allowed("Bearer abcd") is False
+        assert metrics.metrics_allowed(None) is False
+    finally:
+        os.environ.pop("METRICS_TOKEN", None)
+        if old is not None:
+            os.environ["METRICS_TOKEN"] = old
