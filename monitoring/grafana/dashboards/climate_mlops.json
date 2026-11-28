@@ -7,7 +7,7 @@
   ],
   "timezone": "browser",
   "schemaVersion": 39,
-  "version": 3,
+  "version": 5,
   "refresh": "10s",
   "time": {
     "from": "now-30m",
@@ -26,7 +26,7 @@
       },
       "options": {
         "mode": "markdown",
-        "content": "**Pipeline:** data (DVC) \u2192 training + walk-forward exams (MLflow) \u2192 quality gates \u2192 Model Registry (alias `champion`) \u2192 CI tests \u2192 Docker image \u2192 deploy \u2192 **monitoring (this page)** \u2192 drift check (Evidently) \u2192 retraining trigger \u2192 gates again.\n\nTraffic numbers come from the API's `/metrics`, read by Prometheus every 15 s. Drift numbers come from `drift_check.py` (Evidently). Drift is declared when at least **30%** of a model's watched input columns drift (our threshold)."
+        "content": "**Pipeline:** data (DVC) \u2192 training + walk-forward exams (MLflow) \u2192 quality gates \u2192 Model Registry (alias `champion`) \u2192 CI tests \u2192 Docker image \u2192 deploy \u2192 **monitoring (this page)** \u2192 drift check (Evidently) \u2192 retraining trigger \u2192 gates again.\n\nTraffic numbers come from the API's `/metrics`, read by Prometheus every 15 s. Drift numbers come from `drift_check.py` (Evidently). Drift is declared when at least **30%** of a model's watched input columns drift (our threshold).\n\n**Data source** (top left): `Prometheus` on the laptop stack; `grafanacloud-\u2026-prom` on Grafana Cloud, where the numbers come from the deployed API on Render."
       }
     },
     {
@@ -49,7 +49,7 @@
       "description": "",
       "datasource": {
         "type": "prometheus",
-        "uid": "prometheus"
+        "uid": "${datasource}"
       },
       "gridPos": {
         "x": 0,
@@ -62,9 +62,9 @@
           "refId": "A",
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "${datasource}"
           },
-          "expr": "sum by (model) (rate(api_requests_total{model!=\"none\"}[1m])) * 60",
+          "expr": "sum by (model) (rate(api_requests_total{model!=\"none\"}[$window])) * 60",
           "legendFormat": "{{model}}"
         }
       ],
@@ -95,7 +95,7 @@
       "description": "",
       "datasource": {
         "type": "prometheus",
-        "uid": "prometheus"
+        "uid": "${datasource}"
       },
       "gridPos": {
         "x": 12,
@@ -108,9 +108,9 @@
           "refId": "A",
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "${datasource}"
           },
-          "expr": "sum by (model, status) (rate(api_requests_total{status=~\"4..|5..\"}[1m])) * 60",
+          "expr": "sum by (model, status) (rate(api_requests_total{status=~\"4..|5..\"}[$window])) * 60",
           "legendFormat": "{{model}} {{status}}"
         }
       ],
@@ -141,7 +141,7 @@
       "description": "95% of answers were faster than this.",
       "datasource": {
         "type": "prometheus",
-        "uid": "prometheus"
+        "uid": "${datasource}"
       },
       "gridPos": {
         "x": 0,
@@ -154,9 +154,9 @@
           "refId": "A",
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "${datasource}"
           },
-          "expr": "histogram_quantile(0.95, sum by (le, model) (rate(api_request_latency_seconds_bucket{model!=\"none\"}[5m])))",
+          "expr": "histogram_quantile(0.95, sum by (le, model) (rate(api_request_latency_seconds_bucket{model!=\"none\"}[$window])))",
           "legendFormat": "{{model}}"
         }
       ],
@@ -186,7 +186,7 @@
       "title": "Model versions being served (model_info)",
       "datasource": {
         "type": "prometheus",
-        "uid": "prometheus"
+        "uid": "${datasource}"
       },
       "gridPos": {
         "x": 12,
@@ -199,7 +199,7 @@
           "refId": "A",
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "${datasource}"
           },
           "expr": "max by (model, version) (model_info)",
           "format": "table",
@@ -238,7 +238,7 @@
       "title": "Model 1: average of last 100 predictions: emissions (Mt CO2)",
       "datasource": {
         "type": "prometheus",
-        "uid": "prometheus"
+        "uid": "${datasource}"
       },
       "description": "Average of the model's last 100 predictions (kept by the API). A sudden jump means the model is being asked something different (prediction drift). Ground truth arrives much later, so this is the live stand-in.",
       "gridPos": {
@@ -252,7 +252,7 @@
           "refId": "A",
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "${datasource}"
           },
           "legendFormat": "m1",
           "expr": "model_prediction_mean{model=\"m1\"}"
@@ -285,7 +285,7 @@
       "title": "Model 2: average of last 100 predictions: CO2 growth (ppm/yr)",
       "datasource": {
         "type": "prometheus",
-        "uid": "prometheus"
+        "uid": "${datasource}"
       },
       "description": "Average of the model's last 100 predictions (kept by the API). A sudden jump means the model is being asked something different (prediction drift). Ground truth arrives much later, so this is the live stand-in.",
       "gridPos": {
@@ -299,7 +299,7 @@
           "refId": "A",
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "${datasource}"
           },
           "legendFormat": "m2",
           "expr": "model_prediction_mean{model=\"m2\"}"
@@ -332,7 +332,7 @@
       "title": "Model 3: average of last 100 predictions: temperature anomaly (\u00b0C)",
       "datasource": {
         "type": "prometheus",
-        "uid": "prometheus"
+        "uid": "${datasource}"
       },
       "description": "Average of the model's last 100 predictions (kept by the API). A sudden jump means the model is being asked something different (prediction drift). Ground truth arrives much later, so this is the live stand-in.",
       "gridPos": {
@@ -346,7 +346,7 @@
           "refId": "A",
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "${datasource}"
           },
           "legendFormat": "m3",
           "expr": "model_prediction_mean{model=\"m3\"}"
@@ -379,7 +379,7 @@
       "title": "Rain: average of last 100 predictions: value (as logged)",
       "datasource": {
         "type": "prometheus",
-        "uid": "prometheus"
+        "uid": "${datasource}"
       },
       "description": "Average of the model's last 100 predictions (kept by the API). A sudden jump means the model is being asked something different (prediction drift). Ground truth arrives much later, so this is the live stand-in.",
       "gridPos": {
@@ -393,7 +393,7 @@
           "refId": "A",
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "${datasource}"
           },
           "legendFormat": "rain",
           "expr": "model_prediction_mean{model=\"rain\"}"
@@ -440,7 +440,7 @@
       "description": "From the latest drift_check.py run. Red at 30% or more (our threshold).",
       "datasource": {
         "type": "prometheus",
-        "uid": "prometheus"
+        "uid": "${datasource}"
       },
       "gridPos": {
         "x": 0,
@@ -453,7 +453,7 @@
           "refId": "A",
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "${datasource}"
           },
           "expr": "drift_share",
           "legendFormat": "{{model}}",
@@ -500,7 +500,7 @@
       "description": "",
       "datasource": {
         "type": "prometheus",
-        "uid": "prometheus"
+        "uid": "${datasource}"
       },
       "gridPos": {
         "x": 12,
@@ -513,7 +513,7 @@
           "refId": "A",
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "${datasource}"
           },
           "expr": "drift_detected",
           "legendFormat": "{{model}}",
@@ -574,7 +574,7 @@
       "description": "Each step is a new drift check. The red area starts at the 30% threshold.",
       "datasource": {
         "type": "prometheus",
-        "uid": "prometheus"
+        "uid": "${datasource}"
       },
       "gridPos": {
         "x": 0,
@@ -587,7 +587,7 @@
           "refId": "A",
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "${datasource}"
           },
           "expr": "drift_share",
           "legendFormat": "{{model}}"
@@ -636,7 +636,7 @@
       "description": "For example m3 answers for CO2 above the highest training year (2024), which the API flags as what-ifs.",
       "datasource": {
         "type": "prometheus",
-        "uid": "prometheus"
+        "uid": "${datasource}"
       },
       "gridPos": {
         "x": 12,
@@ -649,9 +649,9 @@
           "refId": "A",
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "${datasource}"
           },
-          "expr": "sum by (model, flag) (rate(model_out_of_range_total[1m])) * 60",
+          "expr": "sum by (model, flag) (rate(model_out_of_range_total[$window])) * 60",
           "legendFormat": "{{model}} {{flag}}"
         }
       ],
@@ -682,7 +682,7 @@
       "description": "",
       "datasource": {
         "type": "prometheus",
-        "uid": "prometheus"
+        "uid": "${datasource}"
       },
       "gridPos": {
         "x": 0,
@@ -695,7 +695,7 @@
           "refId": "A",
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "${datasource}"
           },
           "expr": "time() - last_drift_check_timestamp",
           "legendFormat": "{{model}}",
@@ -737,7 +737,53 @@
     }
   ],
   "templating": {
-    "list": []
+    "list": [
+      {
+        "name": "datasource",
+        "label": "Data source",
+        "type": "datasource",
+        "query": "prometheus",
+        "current": {},
+        "hide": 0,
+        "includeAll": false,
+        "multi": false,
+        "refresh": 1,
+        "regex": "",
+        "options": []
+      },
+      {
+        "name": "window",
+        "label": "Rate window",
+        "type": "custom",
+        "query": "5m,2m,1m",
+        "current": {
+          "selected": true,
+          "text": "5m",
+          "value": "5m"
+        },
+        "options": [
+          {
+            "selected": true,
+            "text": "5m",
+            "value": "5m"
+          },
+          {
+            "selected": false,
+            "text": "2m",
+            "value": "2m"
+          },
+          {
+            "selected": false,
+            "text": "1m",
+            "value": "1m"
+          }
+        ],
+        "hide": 0,
+        "includeAll": false,
+        "multi": false,
+        "description": "How far back each rate looks. Must cover at least two scrapes: Grafana Cloud scrapes once a minute (use 5m); the laptop stack scrapes every 15 s (1m also works)."
+      }
+    ]
   },
   "annotations": {
     "list": []
