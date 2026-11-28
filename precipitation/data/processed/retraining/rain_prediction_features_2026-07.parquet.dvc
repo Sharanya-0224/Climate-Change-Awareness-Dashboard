@@ -1,0 +1,5 @@
+outs:
+- md5: 4d46f3f38d593a8e60ab556eac809ae6
+  size: 928243
+  hash: md5
+  path: rain_prediction_features_2026-07.parquet

@@ -1,0 +1,99 @@
+{
+  "run_id": "ee1c210fe3a24a348ea646d5c12c823a",
+  "model_name": "rain_v2_3month_lgbm_shuffled_targets",
+  "training_years": "1901-2002",
+  "training_rows": 5980344,
+  "feature_count": 23,
+  "shuffle_seed": 42,
+  "target": "shuffled_target_z",
+  "registration_status": "not_registered",
+  "experiment": "rain_v2_3month_degradation",
+  "technical_gates_passed": true,
+  "in_sample_eligibility_passed": false,
+  "candidate_rejected": true,
+  "failed_gates": [
+    "in_sample_beats_climatology"
+  ],
+  "gate_results": [
+    {
+      "gate": "feature_order",
+      "category": "technical",
+      "passed": true,
+      "value": 0,
+      "threshold": 0.0,
+      "note": "Model feature names and order must match feature_list.json."
+    },
+    {
+      "gate": "finite_outputs",
+      "category": "technical",
+      "passed": true,
+      "value": 0,
+      "threshold": 0.0,
+      "note": "No NaN or infinite predictions are allowed."
+    },
+    {
+      "gate": "max_abs_z",
+      "category": "technical",
+      "passed": true,
+      "value": 0.2626595628371673,
+      "threshold": 9.68160399265324,
+      "note": "Informational only; does not block promotion. Training |target_z| q99.9=5.9764, q99.99=9.6816. Predictions above q99.9: 0 (0.00000%). Above q99.99: 0 (0.00000%)."
+    },
+    {
+      "gate": "negative_mm_share",
+      "category": "technical",
+      "passed": true,
+      "value": 0.0,
+      "threshold": 0.01,
+      "note": "At most 1% of raw predicted rainfall totals may be negative."
+    },
+    {
+      "gate": "max_total_mm_ratio",
+      "category": "technical",
+      "passed": true,
+      "value": 0.2817980733486157,
+      "threshold": 1.0,
+      "note": "Maximum predicted total must not exceed the observed training maximum."
+    },
+    {
+      "gate": "deterministic",
+      "category": "technical",
+      "passed": true,
+      "value": 0.0,
+      "threshold": 1e-09,
+      "note": "Repeated and reloaded predictions must agree."
+    },
+    {
+      "gate": "no_future_data",
+      "category": "technical",
+      "passed": true,
+      "value": 0.0,
+      "threshold": 1e-06,
+      "note": "Sampled temporal features must remain unchanged when later months are hidden."
+    },
+    {
+      "gate": "normals_train_only",
+      "category": "technical",
+      "passed": true,
+      "value": 0.0,
+      "threshold": 0.001,
+      "note": "Stored normals must match the original 1901-2002 training-only normals."
+    },
+    {
+      "gate": "in_sample_beats_climatology",
+      "category": "in_sample_eligibility",
+      "passed": false,
+      "value": -0.000279661990500113,
+      "threshold": 0.0,
+      "note": "In-sample diagnostic only. Must not be described as test performance."
+    },
+    {
+      "gate": "candidate_vs_champion",
+      "category": "performance_comparison",
+      "passed": false,
+      "value": "not_evaluated",
+      "threshold": NaN,
+      "note": "No independent evaluation dataset was supplied."
+    }
+  ]
+}

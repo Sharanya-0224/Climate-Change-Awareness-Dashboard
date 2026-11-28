@@ -1,0 +1,14 @@
+{
+  "run_id": "b5a8b2ef3f924fddbea7b30c788ee76c",
+  "experiment_name": "short_period",
+  "degradation_type": "short_historical_training_period",
+  "training_years": "1901-1950",
+  "training_rows": 2925553,
+  "n_features": 23,
+  "technical_gates_passed": true,
+  "in_sample_eligibility_passed": true,
+  "candidate_registered": false,
+  "registered_version": null,
+  "champion_updated": false,
+  "gate_report": "/home/sharanya/Climate-Change-Awareness-Dashboard/reports/registry/rain_candidate_b5a8b2ef3f924fddbea7b30c788ee76c_gates.csv"
+}

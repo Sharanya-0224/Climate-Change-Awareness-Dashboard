@@ -1,0 +1,11 @@
+gate,category,passed,value,threshold,note
+feature_order,technical,True,0,0.0,Model feature names and order must match feature_list.json.
+finite_outputs,technical,True,0,0.0,No NaN or infinite predictions are allowed.
+max_abs_z,technical,True,5.140629895414166,9.68160399265324,"Informational only; does not block promotion. Training |target_z| q99.9=5.9764, q99.99=9.6816. Predictions above q99.9: 0 (0.00000%). Above q99.99: 0 (0.00000%)."
+negative_mm_share,technical,True,0.0010881586415137927,0.01,At most 1% of raw predicted rainfall totals may be negative.
+max_total_mm_ratio,technical,True,0.5234924923255715,1.0,Maximum predicted total must not exceed the observed training maximum.
+deterministic,technical,True,0.0,1e-09,Repeated and reloaded predictions must agree.
+no_future_data,technical,True,0.0,1e-06,Sampled temporal features must remain unchanged when later months are hidden.
+normals_train_only,technical,True,0.0,0.001,Stored normals must match the original 1901-2002 training-only normals.
+in_sample_beats_climatology,in_sample_eligibility,True,0.14315588157776782,0.0,In-sample diagnostic only. Must not be described as test performance.
+candidate_vs_champion,performance_comparison,False,not_evaluated,,No independent evaluation dataset was supplied.

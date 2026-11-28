@@ -1,0 +1,5 @@
+outs:
+- md5: 95568491d9c78c6767a09698c27a03a7
+  size: 462690
+  hash: md5
+  path: monthly_rainfall_extension.parquet

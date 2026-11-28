@@ -226,13 +226,24 @@ baseline_linear_regression.ipynb
 mlflow.db
 
 # IMD raw/interim data and a working report: never committed
-precipitation/data/raw/imd/
+# raw imd daily files are kept locally and not versioned
+precipitation/data/raw/imd/*
+!precipitation/data/raw/imd/*.dvc
+!precipitation/data/raw/imd/.gitignore
 precipitation/data/map/
 precipitation/data/interim/*
 !precipitation/data/interim/*.dvc
 !precipitation/data/interim/.gitignore
 precipitation/notebooks/step3_report.txt
 precipitation/artifacts
+precipitation/inference/candidates
+precipitation/inference/refit_all
+
+# retraining datasets are versioned with dvc
+precipitation/data/processed/retraining/*
+!precipitation/data/processed/retraining/*.dvc
+!precipitation/data/processed/retraining/*.json
+!precipitation/data/processed/retraining/.gitignore
 
 # Datasets are versioned with DVC, never with Git
 # (this also covers the 5 datasets that are not pushed to DVC)

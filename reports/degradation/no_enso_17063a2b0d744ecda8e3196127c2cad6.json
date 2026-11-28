@@ -1,0 +1,14 @@
+{
+  "run_id": "17063a2b0d744ecda8e3196127c2cad6",
+  "experiment_name": "no_enso",
+  "degradation_type": "removed_nino34_features",
+  "training_years": "1901-2002",
+  "training_rows": 5980344,
+  "n_features": 17,
+  "technical_gates_passed": true,
+  "in_sample_eligibility_passed": true,
+  "candidate_registered": false,
+  "registered_version": null,
+  "champion_updated": false,
+  "gate_report": "/home/sharanya/Climate-Change-Awareness-Dashboard/reports/registry/rain_candidate_17063a2b0d744ecda8e3196127c2cad6_gates.csv"
+}
