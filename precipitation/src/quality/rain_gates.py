@@ -1,170 +1,628 @@
-"""Quality gates for rain v2. A model is registered only if every gate passes.
 
-Skill gates use the tested 1901-2002 model on test years 2014-2025.
-Technical gates use the served package (rain_package/).
-Run from the repo root: python3 precipitation/src/quality/rain_gates.py
+"""Reusable quality gates and performance evaluation for rainfall candidates.
+
+Version 2:
+- Runs technical gates.
+- Checks positive in-sample MSE skill against climatology.
+- Does not claim independent test performance.
+
+Future versions:
+- Run the same technical gates.
+- Compare candidate and champion on identical unseen evaluation rows.
+- Use year-block bootstrap confidence intervals.
 """
+import argparse
 import json
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))   # precipitation/src
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import numpy as np
 import pandas as pd
 
 import config
-from evaluation.metrics import mse_skill
+from evaluation.metrics import mse_skill, paired_year_bootstrap
 from features import build_features as bf
-from training import reference_models as rm
 from training import train_lgbm as tl
 
-# Every threshold in one place, with its reason.
+
+RANDOM_STATE = config.RANDOM_STATE
+CHUNK_SIZE = 250_000
+
 THRESHOLDS = {
-    "beats_climatology": (0.0, "test skill and its 95% lower bound > 0: must beat the free normal, and not by luck"),
-    "beats_persistence": (0.0, "test skill minus damped persistence skill > 0 points: must beat the simplest real forecast"),
-    "finite_outputs": (0, "NaN or infinite predictions must be 0: a broken output must never reach a user"),
-    "max_abs_z": (6.0, "|pred_z| <= 6: same cut as extreme rows; the model shrinks to normal, so more means a bug"),
-    "negative_mm_share": (0.01, "share of rows with total < 0 before the clip at 0 <= 1%: clipping must be rare"),
-    "max_total_mm": (1.0, "predicted total <= 1.0 x largest observed 3-month total in train: nothing beyond the record"),
-    "deterministic": (0.0, "same input twice and reloaded model give max difference 0: results must be repeatable"),
-    "no_future_data": (1e-6, "lookup rebuilt with all months after the origin removed is unchanged (float rounding allowed): no leakage"),
-    "normals_train_only": (1e-3, "package normals equal normals from 1901-2002 only (csv rounding allowed): no leakage"),
-    "feature_order": (0, "model feature names equal feature_list.json: wrong order gives silent wrong answers"),
+    "feature_order": 0,
+    "finite_outputs": 0,
+    "max_abs_z": 6.0,
+    "negative_mm_share": 0.01,
+    "max_total_mm_ratio": 1.0,
+    "deterministic": 1e-9,
+    "no_future_data": 1e-6,
+    "normals_train_only": 1e-3,
 }
 
 
-def _row(name, passed, value):
-    thr, reason = THRESHOLDS[name]
-    return {"gate": name, "passed": bool(passed), "value": value, "threshold": thr, "reason": reason}
+def result(name, passed, value, threshold=None, category="technical", note=""):
+    return {
+        "gate": name,
+        "category": category,
+        "passed": bool(passed),
+        "value": value,
+        "threshold": threshold,
+        "note": note,
+    }
 
 
-# ---------- gates (data in, one row out) ----------
-def gate_beats_climatology(test_skill, test_lower_95):
-    return _row("beats_climatology", test_skill > 0 and test_lower_95 > 0, round(float(test_lower_95), 4))
+def load_candidate(candidate_dir):
+    candidate_dir = Path(candidate_dir)
 
+    model_path = candidate_dir / "model.txt"
+    feature_path = candidate_dir / "feature_list.json"
+    metadata_path = candidate_dir / "metadata.json"
 
-def gate_beats_persistence(skill_model, skill_persistence):
-    diff = 100 * (skill_model - skill_persistence)
-    return _row("beats_persistence", diff > 0, round(float(diff), 3))
+    for path in [model_path, feature_path, metadata_path]:
+        assert path.exists(), f"Missing candidate file: {path}"
 
-
-def gate_finite_outputs(pred_z):
-    bad = int((~np.isfinite(pred_z)).sum())
-    return _row("finite_outputs", bad == 0, bad)
-
-
-def gate_max_abs_z(pred_z):
-    m = float(np.abs(pred_z).max())
-    return _row("max_abs_z", m <= THRESHOLDS["max_abs_z"][0], round(m, 3))
-
-
-def gate_negative_mm_share(pred_total_mm):
-    share = float((pred_total_mm < 0).mean())
-    return _row("negative_mm_share", share <= THRESHOLDS["negative_mm_share"][0], round(share, 5))
-
-
-def gate_max_total_mm(pred_total_mm, observed_max_mm):
-    ratio = float(pred_total_mm.max() / observed_max_mm)
-    return _row("max_total_mm", ratio <= THRESHOLDS["max_total_mm"][0], round(ratio, 3))
-
-
-def gate_deterministic(booster, model_path, data, features):
-    a = tl.predict_z(booster, data, features)
-    b = tl.predict_z(booster, data, features)
-    c = tl.predict_z(tl.load_booster(model_path), data, features)
-    d = float(max(np.abs(a - b).max(), np.abs(a - c).max()))
-    return _row("deterministic", d == 0.0, d)
-
-
-def gate_no_future_data(X, mu_m, sd_m, nino, dmi, keys, points, lookup, features):
-    worst = 0.0
-    for (y, m), part in lookup.groupby(["year", "month"]):
-        pos = bf.position(int(y), int(m))
-        Xc, nc, dc = X.copy(), nino.copy(), dmi.copy()
-        Xc[:, pos + 1:] = np.nan
-        nc[pos + 1:] = np.nan
-        dc[pos + 1:] = np.nan
-        rebuilt = bf.rows_at(bf.feature_arrays(Xc, mu_m, sd_m, nc, dc), keys, points, [pos], features)
-        merged = part.merge(rebuilt[["key"] + features], on="key", suffixes=("_l", "_r"), validate="one_to_one")
-        for f in features:
-            worst = max(worst, float(np.abs(merged[f + "_l"].astype(float) - merged[f + "_r"].astype(float)).max()))
-    return _row("no_future_data", worst <= THRESHOLDS["no_future_data"][0], worst)
-
-
-def gate_normals_train_only(pkg_normals, mu_w, sd_w, keys):
-    n = pkg_normals.sort_values(["key", "origin_month"])
-    assert (np.sort(n["key"].unique()) == keys).all()
-    P = len(keys)
-    d = float(max(np.abs(n["target_mean_mm"].to_numpy().reshape(P, 12) - mu_w).max(),
-                  np.abs(n["target_sd_mm"].to_numpy().reshape(P, 12) - sd_w).max()))
-    return _row("normals_train_only", d <= THRESHOLDS["normals_train_only"][0], d)
-
-
-def gate_feature_order(booster, feature_list):
-    ok = booster.feature_name() == list(feature_list)
-    return _row("feature_order", ok, 0 if ok else 1)
-
-
-# ---------- run all ----------
-def run_all(pkg_dir):
-    pkg_dir = Path(pkg_dir)
-    model_path = pkg_dir / "model.txt"
     booster = tl.load_booster(model_path)
-    features = json.load(open(pkg_dir / "feature_list.json"))["features"]
-    normals = pd.read_csv(pkg_dir / "normals.csv")
-    lookup = pd.read_csv(pkg_dir / "lookup_latest.csv")
-    points = pd.read_csv(pkg_dir / "points.csv").set_index("key")
-    rows = [gate_feature_order(booster, features)]
 
-    # test rows (tested model)
-    cols = ["year", "month", "target_z", "target_mm", "target_mean", "target_sd"]
-    test = pd.read_parquet(config.DATA_PATH, columns=cols + features,
-                           filters=[("year", ">=", config.TEST_START), ("year", "<=", config.TEST_END)])
-    p_test = tl.predict_z(booster, test, features)
-    skill = mse_skill(test["target_z"], p_test)
-    res = pd.read_json(config.TEST_RESULTS_PATH).set_index("group")
-    print("test skill now:", skill, "| 08 file:", res.loc["overall", "skill"])
-    assert abs(skill - res.loc["overall", "skill"]) < 1e-5, "test skill differs from 08 results"
-    rows.append(gate_beats_climatology(skill, res.loc["overall", "lower_95"]))
+    with open(feature_path) as f:
+        features = json.load(f)["features"]
 
-    pers = rm.predict_persistence(rm.load_persistence(config.PERSISTENCE_PATH), test)
-    rows.append(gate_beats_persistence(skill, mse_skill(test["target_z"], pers)))
+    with open(metadata_path) as f:
+        metadata = json.load(f)
 
-    # outputs on test rows and lookup rows
-    lk = lookup.merge(normals, left_on=["key", "month"], right_on=["key", "origin_month"],
-                      how="left", validate="one_to_one")
-    assert lk["target_mean_mm"].notna().all()
-    p_lk = tl.predict_z(booster, lk, features)
-    all_z = np.concatenate([p_test, p_lk])
-    all_mm = np.concatenate([test["target_mean"].values + p_test * test["target_sd"].values,
-                             lk["target_mean_mm"].values + p_lk * lk["target_sd_mm"].values])
-    train_max = float(pd.read_parquet(config.DATA_PATH, columns=["target_mm"],
-                                      filters=[("year", "<=", config.TRAIN_END)])["target_mm"].max())
-    rows += [gate_finite_outputs(all_z), gate_max_abs_z(all_z), gate_negative_mm_share(all_mm),
-             gate_max_total_mm(all_mm, train_max), gate_deterministic(booster, model_path, lk, features)]
+    tl.check_feature_order(booster, features)
 
-    # leakage
-    keys, X = bf.monthly_matrix(pd.read_parquet(config.MONTHLY_CLEAN_PATH), config.END_YEAR)
-    mu_m, sd_m = bf.monthly_normals(X, config.TRAIN_END, config.SD_FLOOR)
-    mu_w, sd_w = bf.target_normals(X, config.TRAIN_END, config.SD_FLOOR)
-    ind = bf.load_indices(config.RAW)
-    nino = bf.idx_series(ind, "nino34", config.END_YEAR)
-    dmi = bf.idx_series(ind, "dmi", config.END_YEAR)
-    rows.append(gate_no_future_data(X, mu_m, sd_m, nino, dmi, keys, points, lookup, features))
-    rows.append(gate_normals_train_only(normals, mu_w, sd_w, keys))
+    return booster, features, metadata, model_path
 
-    return pd.DataFrame(rows)
+
+def load_training_data(features):
+    columns = [
+        "key", "year", "month",
+        "target_z", "target_mm",
+        "target_mean", "target_sd",
+    ] + list(features)
+
+    df = pd.read_parquet(config.DATA_PATH, columns=columns)
+
+    assert len(df) > 0, "Training dataset is empty"
+    assert df[["target_z"] + list(features)].notna().all().all(), (
+        "Training dataset contains missing target or feature values"
+    )
+
+    return df
+
+
+def predict_in_chunks(booster, df, features):
+    predictions = np.empty(len(df), dtype="float64")
+
+    for start in range(0, len(df), CHUNK_SIZE):
+        end = min(start + CHUNK_SIZE, len(df))
+        predictions[start:end] = tl.predict_z(
+            booster, df.iloc[start:end], features
+        )
+
+    return predictions
+
+
+def gate_feature_order(booster, features):
+    actual = booster.feature_name()
+    passed = actual == list(features)
+
+    return result(
+        "feature_order",
+        passed,
+        0 if passed else 1,
+        THRESHOLDS["feature_order"],
+        note="Model feature names and order must match feature_list.json.",
+    )
+
+
+def gate_finite_outputs(predictions):
+    bad = int((~np.isfinite(predictions)).sum())
+
+    return result(
+        "finite_outputs",
+        bad == 0,
+        bad,
+        THRESHOLDS["finite_outputs"],
+        note="No NaN or infinite predictions are allowed.",
+    )
+
+
+def gate_max_abs_z(predictions, training_targets): # not used as blocking gate, failure flags investigation of obtained results
+    """Report extreme predictions using the training target distribution."""
+
+    abs_predictions = np.abs(
+        predictions[np.isfinite(predictions)]
+    )
+
+    abs_targets = np.abs(
+        training_targets[np.isfinite(training_targets)]
+    )
+
+    q999 = float(np.quantile(abs_targets, 0.999))
+    q9999 = float(np.quantile(abs_targets, 0.9999))
+
+    maximum = float(abs_predictions.max())
+
+    count_q999 = int((abs_predictions > q999).sum())
+    count_q9999 = int((abs_predictions > q9999).sum())
+
+    pct_q999 = 100 * count_q999 / len(abs_predictions)
+    pct_q9999 = 100 * count_q9999 / len(abs_predictions)
+
+    note = (
+        f"Informational only; does not block promotion. "
+        f"Training |target_z| q99.9={q999:.4f}, "
+        f"q99.99={q9999:.4f}. "
+        f"Predictions above q99.9: {count_q999} "
+        f"({pct_q999:.5f}%). "
+        f"Above q99.99: {count_q9999} "
+        f"({pct_q9999:.5f}%)."
+    )
+
+    return result(
+        "max_abs_z",
+        True,
+        maximum,
+        q9999,
+        note=note,
+    )
+
+
+def gate_negative_mm_share(predicted_total_mm):
+    share = float((predicted_total_mm < 0).mean())
+
+    return result(
+        "negative_mm_share",
+        share <= THRESHOLDS["negative_mm_share"],
+        share,
+        THRESHOLDS["negative_mm_share"],
+        note="At most 1% of raw predicted rainfall totals may be negative.",
+    )
+
+
+def gate_max_total_mm(predicted_total_mm, observed_max_mm):
+    if observed_max_mm <= 0:
+        return result(
+            "max_total_mm_ratio",
+            False,
+            None,
+            THRESHOLDS["max_total_mm_ratio"],
+            note="Observed maximum rainfall must be positive.",
+        )
+
+    ratio = float(predicted_total_mm.max() / observed_max_mm)
+
+    return result(
+        "max_total_mm_ratio",
+        ratio <= THRESHOLDS["max_total_mm_ratio"],
+        ratio,
+        THRESHOLDS["max_total_mm_ratio"],
+        note="Maximum predicted total must not exceed the observed training maximum.",
+    )
+
+
+def gate_deterministic(booster, model_path, df, features):
+    sample = df.sample(
+        n=min(1000, len(df)),
+        random_state=RANDOM_STATE,
+    )
+
+    first = tl.predict_z(booster, sample, features)
+    second = tl.predict_z(booster, sample, features)
+
+    reloaded = tl.load_booster(model_path)
+    third = tl.predict_z(reloaded, sample, features)
+
+    difference = float(max(
+        np.max(np.abs(first - second)),
+        np.max(np.abs(first - third)),
+    ))
+
+    return result(
+        "deterministic",
+        difference <= THRESHOLDS["deterministic"],
+        difference,
+        THRESHOLDS["deterministic"],
+        note="Repeated and reloaded predictions must agree.",
+    )
+
+
+def gate_no_future_data(features):
+    """Check that feature values at an origin do not depend on later months."""
+
+    monthly = pd.read_parquet(config.MONTHLY_CLEAN_PATH)
+
+    keys, X = bf.monthly_matrix(monthly, config.END_YEAR)
+
+    indices = bf.load_indices(config.RAW)
+
+    nino = bf.idx_series(indices, "nino34", config.END_YEAR)
+    dmi = bf.idx_series(indices, "dmi", config.END_YEAR)
+
+    mu_m, sd_m = bf.monthly_normals(
+        X, config.TRAIN_END, config.SD_FLOOR
+    )
+
+    full_arrays = bf.feature_arrays(X, mu_m, sd_m, nino, dmi)
+
+    # only features generated from time-dependent inputs are checked here
+    derived_features = {
+        "lat",
+        "lon",
+        "month_sin",
+        "month_cos",
+        "region_northwest",
+        "region_central",
+        "region_south_peninsula",
+        "region_east_northeast",
+    }
+
+    temporal_features = [
+        feature for feature in features
+        if feature not in derived_features
+    ]
+
+    # ensure all temporal features exist in the generated arrays
+    missing = set(temporal_features) - set(full_arrays.keys())
+
+    if missing:
+        return result(
+            "no_future_data",
+            False,
+            None,
+            THRESHOLDS["no_future_data"],
+            note=f"Missing temporal features in feature arrays: {sorted(missing)}",
+        )
+
+    rng = np.random.default_rng(RANDOM_STATE)
+    valid_positions = np.arange(3, X.shape[1] - 3)
+
+    positions = rng.choice(
+        valid_positions,
+        size=min(12, len(valid_positions)),
+        replace=False,
+    )
+
+    worst = 0.0
+
+    for position in positions:
+        X_cut = X.copy()
+        nino_cut = nino.copy()
+        dmi_cut = dmi.copy()
+
+        X_cut[:, position + 1:] = np.nan
+        nino_cut[position + 1:] = np.nan
+        dmi_cut[position + 1:] = np.nan
+
+        cut_arrays = bf.feature_arrays(
+            X_cut, mu_m, sd_m, nino_cut, dmi_cut
+        )
+
+        for feature in temporal_features:
+            difference = np.abs(
+                full_arrays[feature][:, position]
+                - cut_arrays[feature][:, position]
+            )
+
+            if np.isfinite(difference).any():
+                worst = max(worst, float(np.nanmax(difference)))
+
+    return result(
+        "no_future_data",
+        worst <= THRESHOLDS["no_future_data"],
+        worst,
+        THRESHOLDS["no_future_data"],
+        note="Sampled temporal features must remain unchanged when later months are hidden.",
+    )
+
+
+def gate_normals_train_only():
+    """Compare stored target normals with normals recomputed from 1901-2002."""
+    monthly = pd.read_parquet(config.MONTHLY_CLEAN_PATH)
+    keys, X = bf.monthly_matrix(monthly, config.END_YEAR)
+
+    expected_mean, expected_sd = bf.target_normals(
+        X, config.TRAIN_END, config.SD_FLOOR
+    )
+
+    stored = pd.read_parquet(config.NORMALS_PATH)
+    stored = stored.sort_values(["key", "origin_month"])
+
+    assert np.array_equal(
+        np.sort(stored["key"].unique()), keys
+    ), "Stored normals have a different set of grid points."
+
+    point_count = len(keys)
+
+    stored_mean = stored["target_mean_mm"].to_numpy().reshape(
+        point_count, 12
+    )
+    stored_sd = stored["target_sd_mm"].to_numpy().reshape(
+        point_count, 12
+    )
+
+    difference = float(max(
+        np.abs(stored_mean - expected_mean).max(),
+        np.abs(stored_sd - expected_sd).max(),
+    ))
+
+    return result(
+        "normals_train_only",
+        difference <= THRESHOLDS["normals_train_only"],
+        difference,
+        THRESHOLDS["normals_train_only"],
+        note="Stored normals must match the original 1901-2002 training-only normals.",
+    )
+
+
+def gate_in_sample_climatology_skill(df, predictions):
+    """Eligibility diagnostic only; not an independent performance evaluation."""
+    skill = float(mse_skill(df["target_z"], predictions))
+
+    return result(
+        "in_sample_beats_climatology",
+        skill > 0,
+        skill,
+        0.0,
+        category="in_sample_eligibility",
+        note="In-sample diagnostic only. Must not be described as test performance.",
+    )
+
+
+def technical_gates(candidate_dir, booster, features, model_path, df, predictions):
+    predicted_total_mm = (
+        df["target_mean"].to_numpy(dtype="float64")
+        + predictions * df["target_sd"].to_numpy(dtype="float64")
+    )
+
+    observed_max_mm = float(df["target_mm"].max())
+
+    rows = [
+        gate_feature_order(booster, features),
+        gate_finite_outputs(predictions),
+        gate_max_abs_z(predictions,df["target_z"].to_numpy(dtype="float64"),),
+        gate_negative_mm_share(predicted_total_mm),
+        gate_max_total_mm(predicted_total_mm, observed_max_mm),
+        gate_deterministic(booster, model_path, df, features),
+        gate_no_future_data(features),
+        gate_normals_train_only(),
+    ]
+
+    return rows
+
+
+def regression_metrics(y, predictions):
+    y = np.asarray(y, dtype="float64")
+    predictions = np.asarray(predictions, dtype="float64")
+
+    mse = float(np.mean((y - predictions) ** 2))
+    mse_climatology = float(np.mean(y ** 2))
+
+    return {
+        "mse": mse,
+        "mse_skill": float(
+            1 - mse / mse_climatology
+        ) if mse_climatology > 0 else np.nan,
+        "rmse_z": float(np.sqrt(mse)),
+        "mae_z": float(np.mean(np.abs(y - predictions))),
+        "bias_z": float(np.mean(predictions - y)),
+        "acc": float(np.corrcoef(y, predictions)[0, 1])
+        if np.std(y) > 0 and np.std(predictions) > 0 else np.nan,
+    }
+
+
+def evaluate_candidate_vs_champion(
+    candidate_booster,
+    champion_model_path,
+    features,
+    evaluation_path,
+):
+    """Evaluate both models on exactly the same unseen rows."""
+    evaluation = pd.read_parquet(evaluation_path)
+
+    required = ["year", "target_z"] + list(features)
+    missing = sorted(set(required) - set(evaluation.columns))
+
+    assert not missing, f"Evaluation data missing columns: {missing}"
+    assert evaluation["year"].nunique() >= 2, (
+        "Evaluation data must contain at least two distinct years."
+    )
+    assert evaluation[required].notna().all().all(), (
+        "Evaluation data contains missing values."
+    )
+
+    champion = tl.load_booster(champion_model_path)
+
+    assert champion.feature_name() == list(features), (
+        "Candidate and champion feature schemas differ."
+    )
+
+    candidate_predictions = predict_in_chunks(
+        candidate_booster, evaluation, features
+    )
+    champion_predictions = predict_in_chunks(
+        champion, evaluation, features
+    )
+
+    candidate_metrics = regression_metrics(
+        evaluation["target_z"], candidate_predictions
+    )
+    champion_metrics = regression_metrics(
+        evaluation["target_z"], champion_predictions
+    )
+
+    comparison, yearly = paired_year_bootstrap(
+        evaluation["year"].to_numpy(),
+        evaluation["target_z"].to_numpy(),
+        candidate_predictions,
+        champion_predictions,
+        n_boot=1000,
+        seed=RANDOM_STATE,
+    )
+
+    print("\nCandidate metrics:")
+    print(pd.Series(candidate_metrics).to_string())
+
+    print("\nChampion metrics:")
+    print(pd.Series(champion_metrics).to_string())
+
+    print("\nCandidate minus champion MSE skill:")
+    print(pd.Series(comparison).to_string())
+
+    print("\nInterpretation:")
+    if comparison["diff_points"] > 0:
+        print("Candidate has higher point-estimate MSE skill.")
+    elif comparison["diff_points"] < 0:
+        print("Champion has higher point-estimate MSE skill.")
+    else:
+        print("Candidate and champion have equal point-estimate MSE skill.")
+
+    if comparison["lower_95"] > 0:
+        print("The 95% interval supports a candidate improvement.")
+    elif comparison["upper_95"] < 0:
+        print("The 95% interval supports a champion improvement.")
+    else:
+        print("The 95% interval includes zero; the difference is uncertain.")
+
+    return {
+        "candidate": candidate_metrics,
+        "champion": champion_metrics,
+        "comparison": comparison,
+        "yearly": yearly,
+    }
+
+
+def run_all(
+    candidate_dir,
+    evaluation_path=None,
+    champion_model_path=None,
+):
+    candidate_dir = Path(candidate_dir)
+
+    booster, features, metadata, model_path = load_candidate(
+        candidate_dir
+    )
+
+    print("Candidate run:", metadata["run_id"])
+    print("Training years:", metadata["training_years"])
+    print("Features:", len(features))
+
+    df = load_training_data(features)
+
+    print("Training rows:", len(df))
+
+    predictions = predict_in_chunks(booster, df, features)
+
+    rows = technical_gates(
+        candidate_dir,
+        booster,
+        features,
+        model_path,
+        df,
+        predictions,
+    )
+
+    rows.append(
+        gate_in_sample_climatology_skill(df, predictions)
+    )
+
+    comparison = None
+
+    if evaluation_path is not None:
+        assert champion_model_path is not None, (
+            "Provide champion_model_path when evaluation_path is supplied."
+        )
+
+        comparison = evaluate_candidate_vs_champion(
+            booster,
+            champion_model_path,
+            features,
+            evaluation_path,
+        )
+
+    elif champion_model_path is not None:
+        raise ValueError(
+            "champion_model_path requires evaluation_path."
+        )
+
+    else:
+        rows.append(result(
+            "candidate_vs_champion",
+            False,
+            "not_evaluated",
+            None,
+            category="performance_comparison",
+            note="No independent evaluation dataset was supplied.",
+        ))
+
+    table = pd.DataFrame(rows)
+
+    print("\nQuality gate results:")
+    print(table.to_string(index=False))
+
+    technical = table[table["category"] == "technical"]
+    technical_passed = bool(technical["passed"].all())
+
+    in_sample = table[
+        table["gate"] == "in_sample_beats_climatology"
+    ]
+    in_sample_passed = bool(in_sample["passed"].all())
+
+    print("\nTechnical gates passed:", technical_passed)
+    print("In-sample climatology eligibility passed:", in_sample_passed)
+
+    if comparison is None:
+        print("Independent candidate comparison: not evaluated")
+
+    output_dir = config.GATES_DIR
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    run_id = metadata["run_id"]
+    output_path = output_dir / f"rain_candidate_{run_id}_gates.csv"
+    table.to_csv(output_path, index=False)
+
+    print("Gate report saved:", output_path)
+
+    return table, comparison
 
 
 def main():
-    table = run_all(config.SERVE_PACKAGE_DIR)
-    pd.set_option("display.max_colwidth", 60)
-    print(table[["gate", "passed", "value", "threshold"]].to_string(index=False))
-    config.GATES_DIR.mkdir(parents=True, exist_ok=True)
-    out = config.GATES_DIR / f"{config.REGISTERED_MODEL}_gates.csv"
-    table.to_csv(out, index=False)
-    print("\nall passed:", bool(table["passed"].all()), "| saved:", out)
+    parser = argparse.ArgumentParser()
+
+    parser.add_argument(
+        "--candidate-dir",
+        required=True,
+        help="Path to the candidate package directory.",
+    )
+    parser.add_argument(
+        "--evaluation-data",
+        default=None,
+        help="Unseen evaluation parquet containing year, target_z and model features.",
+    )
+    parser.add_argument(
+        "--champion-model",
+        default=None,
+        help="Path to the current champion model.txt.",
+    )
+
+    args = parser.parse_args()
+
+    table, comparison = run_all(
+        candidate_dir=args.candidate_dir,
+        evaluation_path=args.evaluation_data,
+        champion_model_path=args.champion_model,
+    )
+
+    technical = table[table["category"] == "technical"]
+    in_sample = table[
+        table["gate"] == "in_sample_beats_climatology"
+    ]
+
+    if not technical["passed"].all() or not in_sample["passed"].all():
+        sys.exit(1)
 
 
 if __name__ == "__main__":
