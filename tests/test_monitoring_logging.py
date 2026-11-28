@@ -98,19 +98,28 @@ def test_metrics_count_requests_and_read_drift_results(tmp_path, monkeypatch):
     assert 'drift_detected{model="m3"} 1.0' in text
 
 
-def test_predicted_numbers_are_summed_and_counted_for_the_average():
+def test_average_prediction_handles_negatives_and_skips_failures(monkeypatch):
+    pytest.importorskip("prometheus_client")
+    from prometheus_client import REGISTRY
+    from monitoring import metrics
+    monkeypatch.setattr(metrics, "_recent", {})        # start empty, restored afterwards
+    metrics.record_prediction("rain", 2.0)
+    metrics.record_prediction("rain", -1.0)           # below normal: must be fine
+    metrics.record_prediction("rain", None)           # failed request: skipped
+    metrics.record_prediction("rain", float("nan"))   # not a number: skipped
+    assert REGISTRY.get_sample_value("model_prediction_mean", {"model": "rain"}) == 0.5
+    assert REGISTRY.get_sample_value("model_prediction_window", {"model": "rain"}) == 2
+
+
+def test_average_prediction_only_keeps_the_last_window(monkeypatch):
     pytest.importorskip("prometheus_client")
     from monitoring import metrics
-    from prometheus_client import REGISTRY
-    count = lambda: REGISTRY.get_sample_value("model_prediction_value_count", {"model": "m2"}) or 0
-    total = lambda: REGISTRY.get_sample_value("model_prediction_value_sum", {"model": "m2"}) or 0
-    before_count, before_total = count(), total()
-    metrics.record_prediction("m2", 2.0)
-    metrics.record_prediction("m2", 4.0)
-    metrics.record_prediction("m2", None)            # failed request: skipped
-    metrics.record_prediction("m2", float("nan"))    # not a number: skipped
-    assert count() == before_count + 2
-    assert total() == before_total + 6.0             # average of the two = 3.0
+    monkeypatch.setattr(metrics, "_recent", {})
+    for _ in range(metrics.PREDICTION_WINDOW):
+        metrics.record_prediction("m2", 1.0)
+    for _ in range(metrics.PREDICTION_WINDOW):
+        metrics.record_prediction("m2", 3.0)          # the older 1.0s have dropped out
+    assert metrics.prediction_means()["m2"] == (3.0, metrics.PREDICTION_WINDOW)
 
 
 # ---------------------------------------------------------------- the API writes the log
@@ -169,6 +178,6 @@ def test_metrics_endpoint_serves_prometheus_text(client):
     assert r.status_code == 200 and r.headers["content-type"].startswith("text/plain")
     assert 'api_requests_total{endpoint="/predict/co2_growth",model="m2",status="200"}' in r.text
     assert 'model_info{model="m2",version="test"} 1.0' in r.text
-    assert 'model_prediction_value_count{model="m2"}' in r.text
+    assert 'model_prediction_mean{model="m2"}' in r.text
     assert "/metrics" not in client.get("/openapi.json").text        # hidden from the public docs
 

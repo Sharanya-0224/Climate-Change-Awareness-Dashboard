@@ -18,10 +18,10 @@ models appear in the same Grafana panels:
   model_info{model,version} = 1                 which version of each model is being served
   model_out_of_range_total{model,flag}          counter: answers flagged as outside the
                                                 tested range (for example CO2 above 2024)
-  model_prediction_value{model}                 summary: the predicted numbers themselves
-                                                (_sum and _count; Grafana divides them to show
-                                                the average prediction over time). Added after
-                                                the shared plan, see "prediction drift" below.
+  model_prediction_mean{model}                  average of the model's last 100 predictions
+  model_prediction_window{model}                how many predictions that average is over (up to 100)
+                                                (both added after the shared plan, see
+                                                "prediction drift" below)
   drift_share{model}                            share of watched columns that drifted (0 to 1)
   drift_detected{model}                         1 if the last drift check said "drift", else 0
   last_drift_check_timestamp{model}             when that check ran (seconds since 1970)
@@ -33,6 +33,14 @@ suddenly moves (m3 normally around +0.5 C, now +2 C), something changed in what 
 is being asked. Units differ per model (Mt CO2, ppm/yr, C), so each model gets its
 own graph.
 
+Why "average of the last 100" and not Prometheus's own sum/count: Grafana would work
+out the average as (growth of the sum) / (growth of the count) over 5 minutes. With no
+traffic in those 5 minutes that is 0 / 0, so the graph goes blank exactly when nobody
+is using the API; and a negative prediction (a cooler-than-normal month, below-normal
+rain) makes the sum fall, which Prometheus reads as a restart. The API keeps the last
+100 answers of each model in memory instead, so the average stays visible and handles
+negative numbers. It starts again empty when the API restarts. 100 is our choice.
+
 The three drift numbers come from drift_check.py, which runs as a separate program
 on the laptop. It writes reports/monitoring/<model>/drift_latest.json, and this file
 reads those files every time Prometheus asks, so the API never has to run Evidently.
@@ -41,7 +49,10 @@ import json
 import os
 from pathlib import Path
 
-from prometheus_client import CONTENT_TYPE_LATEST, REGISTRY, Counter, Histogram, Summary, generate_latest
+import threading
+from collections import deque
+
+from prometheus_client import CONTENT_TYPE_LATEST, REGISTRY, Counter, Histogram, generate_latest
 from prometheus_client.core import GaugeMetricFamily
 
 from monitoring.logging_setup import get_logger
@@ -68,8 +79,9 @@ LATENCY = Histogram("api_request_latency_seconds", "Time taken to answer a reque
 OUT_OF_RANGE = Counter("model_out_of_range_total",
                        "Answers flagged as outside the range the model was trained or tested on",
                        ["model", "flag"])
-PREDICTIONS = Summary("model_prediction_value",
-                      "The numbers the models predicted (average = _sum / _count)", ["model"])
+PREDICTION_WINDOW = 100          # predictions per model kept for the average (our choice)
+_recent = {}                     # model key -> its last PREDICTION_WINDOW predicted numbers
+_recent_lock = threading.Lock()
 
 
 def endpoint_label(path):
@@ -92,7 +104,14 @@ def record_prediction(model, output):
         return
     if output != output:          # NaN
         return
-    PREDICTIONS.labels(model=model).observe(float(output))
+    with _recent_lock:
+        _recent.setdefault(model, deque(maxlen=PREDICTION_WINDOW)).append(float(output))
+
+
+def prediction_means():
+    """{model: (average of its recent predictions, how many)}."""
+    with _recent_lock:
+        return {m: (sum(v) / len(v), len(v)) for m, v in _recent.items() if v}
 
 
 def record_flags(model, flags):
@@ -143,6 +162,18 @@ class _ReadAtScrape:
             except Exception as e:
                 log.warning("model_info provider failed: %s", e)
         yield info
+
+        mean = GaugeMetricFamily("model_prediction_mean",
+                                 f"Average of the model's last {PREDICTION_WINDOW} predictions",
+                                 labels=["model"])
+        window = GaugeMetricFamily("model_prediction_window",
+                                   "How many predictions model_prediction_mean is over",
+                                   labels=["model"])
+        for model, (avg, n) in prediction_means().items():
+            mean.add_metric([model], avg)
+            window.add_metric([model], n)
+        yield mean
+        yield window
 
         share = GaugeMetricFamily("drift_share", "Share of watched columns that drifted (0 to 1)",
                                   labels=["model"])
