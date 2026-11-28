@@ -543,6 +543,21 @@ def run_all(
             evaluation_path,
         )
 
+        diff = float(comparison["comparison"]["diff_points"])
+
+        rows.append(result(
+            "candidate_beats_champion",
+            np.isfinite(diff) and diff > 0,
+            diff,
+            0.0,
+            category="performance_comparison",
+            note=(
+                "Candidate must have strictly higher MSE skill than the "
+                "current champion on the same evaluation observations. "
+                "Any positive improvement qualifies."
+            ),
+        ))
+
     elif champion_model_path is not None:
         raise ValueError(
             "champion_model_path requires evaluation_path."
@@ -621,9 +636,18 @@ def main():
         table["gate"] == "in_sample_beats_climatology"
     ]
 
-    if not technical["passed"].all() or not in_sample["passed"].all():
+    performance = table[
+        table["gate"] == "candidate_beats_champion"
+    ]
+
+    failed = (
+        not technical["passed"].all()
+        or not in_sample.empty and not in_sample["passed"].all()
+        or not performance.empty and not performance["passed"].all()
+    )
+
+    if failed:
         sys.exit(1)
-
-
+        
 if __name__ == "__main__":
     main()

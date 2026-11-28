@@ -31,7 +31,7 @@ import config
 import package_model
 from quality import rain_gates
 
-ALIAS = "champion"
+ALIAS = config.CHAMPION_ALIAS
 
 PACKAGE_FILES = {
     "model.txt",
@@ -311,6 +311,18 @@ def run_quality_checks(
             raise RuntimeError(
                 "Independent candidate-versus-champion comparison "
                 "was not performed."
+            )
+
+        performance_gate = table[
+            table["gate"] == "candidate_beats_champion"
+        ]
+
+        if performance_gate.empty or not bool(
+            performance_gate.iloc[0]["passed"]
+        ):
+            raise RuntimeError(
+                "Candidate-versus-champion performance gate failed. "
+                "Existing champion will be retained."
             )
 
         diff = float(

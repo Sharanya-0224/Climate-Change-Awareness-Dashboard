@@ -53,8 +53,10 @@ EXPERIMENTS = {
     "ridge": "rain_v2_3month_ridge",
     "lightgbm": "rain_v2_3month_lightgbm",
     "lgbm_cv": "rain_v2_3month_lgbm_cv",
+    "degradation": "rain_v2_3month_degradation",
 }
 REGISTERED_MODEL = "rain_v2_3month_lgbm"
+CHAMPION_ALIAS = "champion"
 REGISTERED_REFERENCE = "rain_v2_3month_ridge"
 
 
@@ -78,11 +80,7 @@ def setup_mlflow():
     return mlflow
 
 
-SERVE_PACKAGE_DIR = REPO_ROOT / "rain_package"          # served package (refit model)
-EVAL_MODEL_PATH = PACKAGE_DIR / "model.txt"              # evaluated 1901-2002 model
-EVAL_RUN_ID = "f36994a1067f4d86bec47a77ec95ecf0"         # rain_v2_lgbm_final_b
-TEST_RUN_ID = "1e5bb8f8dc77475594576d2b49a980ea"         # rain_v2_lgbm_final_test
-
+SERVE_PACKAGE_DIR = REPO_ROOT / "rain_package"
 
 def file_md5(path):
     h = hashlib.md5()
