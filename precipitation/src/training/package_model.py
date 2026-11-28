@@ -4,8 +4,9 @@
 The package is created at:
     candidate_dir/rain_package/
 
-Run from the repository root:
-    python3 precipitation/src/training/package_model.py --candidate-dir <candidate_dir>
+Forecast lookup rows are loaded from the prediction-feature dataset recorded
+in candidate metadata. The latest three complete forecast origins are selected
+dynamically, without relying on the historical END_YEAR.
 """
 
 import argparse
@@ -22,8 +23,6 @@ import numpy as np
 import pandas as pd
 
 import config
-from evaluation.metrics import get_season
-from features import build_features as bf
 from training import train_lgbm as tl
 
 
@@ -35,42 +34,67 @@ SEASON_COVERS = {
 }
 
 
+def resolve_path(path):
+    """Resolve a candidate metadata path relative to the repository root."""
+
+    path = Path(path)
+
+    if not path.is_absolute():
+        path = config.REPO_ROOT / path
+
+    return path.resolve()
+
+
 def cell_id(lat, lon):
     """Return the 1-degree square identifier."""
+
     return f"{np.floor(lat) + 0.5:.1f}_{np.floor(lon) + 0.5:.1f}"
 
 
 def load_candidate(candidate_dir):
-    candidate_dir = Path(candidate_dir)
+    candidate_dir = Path(candidate_dir).resolve()
 
     model_path = candidate_dir / "model.txt"
     feature_path = candidate_dir / "feature_list.json"
     metadata_path = candidate_dir / "metadata.json"
 
     for path in [model_path, feature_path, metadata_path]:
-        assert path.is_file(), f"Missing candidate file: {path}"
+        if not path.is_file():
+            raise FileNotFoundError(f"Missing candidate file: {path}")
 
     booster = tl.load_booster(model_path)
 
-    with open(feature_path) as f:
-        features = json.load(f)["features"]
+    with open(feature_path, encoding="utf-8") as f:
+        feature_data = json.load(f)
 
-    with open(metadata_path) as f:
+    features = feature_data.get("features")
+
+    if not features:
+        raise ValueError("Candidate feature list is empty.")
+
+    with open(metadata_path, encoding="utf-8") as f:
         metadata = json.load(f)
 
-    assert metadata.get("features") == features, (
-        "Candidate metadata features do not match feature_list.json."
-    )
-    assert metadata.get("n_features") == len(features), (
-        "Candidate metadata n_features does not match feature_list.json."
-    )
-    assert metadata.get("run_id"), "Candidate metadata has no run_id."
-    assert metadata.get("registered_name") == config.REGISTERED_MODEL, (
-        "Candidate registered_name does not match config.REGISTERED_MODEL."
-    )
-    assert metadata.get("registered_version") is None, (
-        "Candidate already has a registered version."
-    )
+    if metadata.get("features") != features:
+        raise ValueError(
+            "Candidate metadata features do not match feature_list.json."
+        )
+
+    if metadata.get("n_features") != len(features):
+        raise ValueError(
+            "Candidate metadata n_features does not match feature_list.json."
+        )
+
+    if not metadata.get("run_id"):
+        raise ValueError("Candidate metadata has no run_id.")
+
+    if metadata.get("registered_name") != config.REGISTERED_MODEL:
+        raise ValueError(
+            "Candidate registered_name does not match config.REGISTERED_MODEL."
+        )
+
+    if metadata.get("registered_version") is not None:
+        raise ValueError("Candidate already has a registered version.")
 
     tl.check_feature_order(booster, features)
 
@@ -87,52 +111,93 @@ def build_normals(keys):
         "target_sd_mm",
     ]
 
-    assert set(required).issubset(normals.columns), (
-        "Normals file is missing required columns."
-    )
+    missing = set(required) - set(normals.columns)
+
+    if missing:
+        raise ValueError(
+            f"Normals file is missing required columns: {sorted(missing)}"
+        )
 
     normals = normals[required].copy()
     normals = normals.sort_values(
         ["key", "origin_month"]
     ).reset_index(drop=True)
 
-    assert np.array_equal(
-        np.sort(normals["key"].unique()),
-        keys,
-    ), "Normals and monthly data have different grid points."
+    normal_keys = np.sort(normals["key"].unique())
 
-    assert len(normals) == len(keys) * 12, (
-        "Expected exactly 12 target-normal rows per grid point."
-    )
+    if not np.array_equal(normal_keys, keys):
+        raise ValueError(
+            "Normals and retained forecast grid have different grid points."
+        )
 
-    assert normals.notna().all().all(), (
-        "Normals contain missing values."
-    )
+    if len(normals) != len(keys) * 12:
+        raise ValueError(
+            "Expected exactly 12 target-normal rows per grid point."
+        )
 
-    assert (normals["target_sd_mm"] >= config.SD_FLOOR).all(), (
-        "Target normal standard deviation is below the configured floor."
-    )
+    if normals.duplicated(["key", "origin_month"]).any():
+        raise ValueError("Normals contain duplicate key-origin_month rows.")
+
+    if not normals.notna().all().all():
+        raise ValueError("Normals contain missing values.")
+
+    if not normals["origin_month"].between(1, 12).all():
+        raise ValueError("Normals contain invalid origin months.")
+
+    if not (normals["target_sd_mm"] >= config.SD_FLOOR).all():
+        raise ValueError(
+            "Target normal standard deviation is below the configured floor."
+        )
 
     return normals
 
 
 def build_points(keys):
-    points = bf.get_points(
-        config.RAIN_2025_PATH,
-        config.POINT_REGION_PATH,
-    )
+    points_path = config.POINT_REGION_PATH
 
-    points = points[points["key"].isin(keys)].copy()
+    if not points_path.is_file():
+        raise FileNotFoundError(
+            f"Point-region file not found: {points_path}"
+        )
+
+    point_region = pd.read_csv(points_path)
+
+    required = [
+        "key",
+        "latitude",
+        "longitude",
+        "state",
+        "region",
+    ]
+
+    missing = set(required) - set(point_region.columns)
+
+    if missing:
+        raise ValueError(
+            f"Point-region file is missing columns: {sorted(missing)}"
+        )
+
+    points = point_region[
+        point_region["key"].isin(keys)
+    ].copy()
 
     points = points.sort_values("key").reset_index(drop=True)
 
-    assert len(points) == len(keys), (
-        "Point metadata does not contain exactly the retained grid points."
-    )
+    if len(points) != len(keys):
+        raise ValueError(
+            "Point metadata does not contain exactly the retained grid points."
+        )
 
-    assert points["key"].is_unique, (
-        "Point metadata contains duplicate keys."
-    )
+    if points["key"].duplicated().any():
+        raise ValueError("Point metadata contains duplicate keys.")
+
+    if not np.array_equal(
+        points["key"].to_numpy(),
+        keys,
+    ):
+        raise ValueError(
+            "Point metadata keys do not match the expected grid ordering."
+        )
 
     points["cell_id"] = [
         cell_id(lat, lon)
@@ -154,137 +219,180 @@ def build_points(keys):
     ]
 
 
-def find_latest_complete_origins(arrays, features):
-    """Find the latest three origins with complete feature values."""
+def load_prediction_features(candidate_metadata, keys, features):
+    """Load prediction-ready rows created by build_retraining_data.py."""
 
+    prediction_path_value = candidate_metadata.get(
+        "prediction_features_path"
+    )
+
+    if not prediction_path_value:
+        raise ValueError(
+            "Candidate metadata is missing prediction_features_path. "
+            "The refit workflow must record the prediction-ready Parquet path."
+        )
+
+    prediction_path = resolve_path(prediction_path_value)
+
+    if not prediction_path.is_file():
+        raise FileNotFoundError(
+            f"Prediction-feature dataset not found: {prediction_path}"
+        )
+
+    required = ["key", "year", "month"] + list(features)
+
+    available_columns = set(
+        pd.read_parquet(prediction_path).columns
+    )
+
+    missing = set(required) - available_columns
+
+    if missing:
+        raise ValueError(
+            "Prediction-feature dataset is missing columns: "
+            f"{sorted(missing)}"
+        )
+
+    lookup = pd.read_parquet(
+        prediction_path,
+        columns=required,
+    )
+
+    if lookup.empty:
+        raise ValueError("Prediction-feature dataset is empty.")
+
+    if lookup[["key", "year", "month"]].isna().any().any():
+        raise ValueError(
+            "Prediction-feature dataset has missing identity columns."
+        )
+
+    if not pd.api.types.is_integer_dtype(lookup["year"]):
+        raise ValueError("Prediction-feature year column must be integer.")
+
+    if not pd.api.types.is_integer_dtype(lookup["month"]):
+        raise ValueError("Prediction-feature month column must be integer.")
+
+    if not lookup["month"].between(1, 12).all():
+        raise ValueError(
+            "Prediction-feature dataset contains invalid origin months."
+        )
+
+    if lookup.duplicated(["key", "year", "month"]).any():
+        raise ValueError(
+            "Prediction-feature dataset contains duplicate "
+            "key-year-month rows."
+        )
+
+    if not np.isfinite(
+        lookup[features].to_numpy(dtype="float64")
+    ).all():
+        raise ValueError(
+            "Prediction-feature dataset contains missing or non-finite "
+            "feature values."
+        )
+
+    prediction_keys = np.sort(lookup["key"].unique())
+
+    if not np.array_equal(prediction_keys, keys):
+        raise ValueError(
+            "Prediction-feature dataset and serving normals have "
+            "different grid points."
+        )
+
+    return lookup, prediction_path
+
+
+def select_latest_complete_origins(lookup, keys):
+    """Select the latest three origins containing every retained grid point."""
+
+    expected_points = len(keys)
     complete_origins = []
 
-    for year in range(config.START_YEAR, config.END_YEAR + 1):
-        for month in range(1, 13):
-            position = bf.position(year, month)
-
-            if position >= next(iter(arrays.values())).shape[1]:
-                continue
-
-            complete = all(
-                np.isfinite(arrays[feature][:, position]).all()
-                for feature in features
-            )
-
-            if complete:
-                complete_origins.append((year, month, position))
-
-    assert len(complete_origins) >= 1, (
-        "No complete forecast origins were found."
+    grouped = lookup.groupby(
+        ["year", "month"],
+        sort=True,
     )
+
+    for (year, month), group in grouped:
+        group_keys = np.sort(group["key"].to_numpy())
+
+        if (
+            len(group) == expected_points
+            and np.array_equal(group_keys, keys)
+        ):
+            complete_origins.append((int(year), int(month)))
+
+    if len(complete_origins) < 3:
+        raise ValueError(
+            "Fewer than three complete forecast origins were found. "
+            f"Found {len(complete_origins)}; need 3."
+        )
 
     return complete_origins[-3:]
 
 
-def build_lookup(keys, points, features):
-    monthly = pd.read_parquet(config.MONTHLY_CLEAN_PATH)
-
-    monthly_keys, X = bf.monthly_matrix(
-        monthly,
-        config.END_YEAR,
-    )
-
-    keys = np.asarray(keys)
-    monthly_keys = np.asarray(monthly_keys)
-
-    assert np.array_equal(monthly_keys, keys), (
-        "Monthly data and normals have different point ordering."
-    )
-
-    mu_m, sd_m = bf.monthly_normals(
-        X,
-        config.TRAIN_END,
-        config.SD_FLOOR,
-    )
-
-    indices = bf.load_indices(config.RAW)
-
-    nino = bf.idx_series(
-        indices,
-        "nino34",
-        config.END_YEAR,
-    )
-
-    dmi = bf.idx_series(
-        indices,
-        "dmi",
-        config.END_YEAR,
-    )
-
-    arrays = bf.feature_arrays(
-        X,
-        mu_m,
-        sd_m,
-        nino,
-        dmi,
-    )
-
-    derived_features = {
-        "lat",
-        "lon",
-        "month_sin",
-        "month_cos",
-        "region_northwest",
-        "region_central",
-        "region_south_peninsula",
-        "region_east_northeast",
-    }
-
-    temporal_features = [
-        feature for feature in features
-        if feature not in derived_features
-    ]
-
-    missing = set(temporal_features) - set(arrays)
-
-    assert not missing, (
-        f"Temporal feature arrays are missing: {sorted(missing)}"
-    )
-
-    origins = find_latest_complete_origins(
-        arrays,
-        temporal_features,
-    )
-
-    positions = [item[2] for item in origins]
-
-    points_index = points.set_index("key")
-
-    lookup = bf.rows_at(
-        arrays,
+def build_lookup(candidate_metadata, keys, features):
+    lookup, prediction_path = load_prediction_features(
+        candidate_metadata,
         keys,
-        points_index,
-        positions,
         features,
     )
 
-    lookup = lookup[
-        ["key", "year", "month"] + list(features)
+    origins = select_latest_complete_origins(
+        lookup,
+        keys,
+    )
+
+    origin_index = pd.MultiIndex.from_frame(
+        lookup[["year", "month"]]
+    )
+
+    selected_index = pd.MultiIndex.from_tuples(
+        origins,
+        names=["year", "month"],
+    )
+
+    lookup = lookup.loc[
+        origin_index.isin(selected_index)
     ].copy()
 
     lookup = lookup.sort_values(
         ["year", "month", "key"]
     ).reset_index(drop=True)
 
-    assert not lookup.empty, "Lookup table is empty."
+    expected_rows = len(origins) * len(keys)
 
-    assert lookup[features].notna().all().all(), (
-        "Lookup table contains missing feature values."
-    )
+    if len(lookup) != expected_rows:
+        raise ValueError(
+            "Selected lookup origins do not contain the expected "
+            f"number of rows: {len(lookup)} instead of {expected_rows}."
+        )
 
-    assert np.isfinite(
+    if lookup.duplicated(["key", "year", "month"]).any():
+        raise ValueError(
+            "Selected lookup contains duplicate key-year-month rows."
+        )
+
+    if not lookup[features].notna().all().all():
+        raise ValueError("Selected lookup contains missing feature values.")
+
+    if not np.isfinite(
         lookup[features].to_numpy(dtype="float64")
-    ).all(), "Lookup table contains non-finite feature values."
+    ).all():
+        raise ValueError(
+            "Selected lookup contains non-finite feature values."
+        )
 
-    return lookup, [
+    lookup_origins = [
         f"{year}-{month:02d}"
-        for year, month, _ in origins
+        for year, month in origins
     ]
+
+    print("Prediction-feature source:", prediction_path)
+    print("Selected lookup origins:", lookup_origins)
+    print("Selected lookup rows:", len(lookup))
+
+    return lookup, lookup_origins, prediction_path
 
 
 def build_skill_table(points):
@@ -325,7 +433,13 @@ def build_skill_table(points):
     return pd.DataFrame(rows)
 
 
-def build_metadata(candidate_metadata, features, points, lookup_origins):
+def build_metadata(
+    candidate_metadata,
+    features,
+    points,
+    lookup_origins,
+    prediction_path,
+):
     metadata = dict(candidate_metadata)
 
     metadata.update({
@@ -353,6 +467,7 @@ def build_metadata(candidate_metadata, features, points, lookup_origins):
             "0.25-degree IMD points; "
             "cell_id represents the containing 1-degree square"
         ),
+        "prediction_features_path": str(prediction_path),
         "lookup_origins": lookup_origins,
         "n_points": int(len(points)),
         "has_skill": False,
@@ -374,16 +489,18 @@ def build_metadata(candidate_metadata, features, points, lookup_origins):
 def build_package(candidate_dir):
     candidate_dir = Path(candidate_dir).resolve()
 
-    assert candidate_dir.is_dir(), (
-        f"Candidate directory does not exist: {candidate_dir}"
-    )
+    if not candidate_dir.is_dir():
+        raise FileNotFoundError(
+            f"Candidate directory does not exist: {candidate_dir}"
+        )
 
     package_dir = candidate_dir / "rain_package"
 
-    assert not package_dir.exists(), (
-        f"{package_dir} already exists. "
-        "Refusing to overwrite an existing package."
-    )
+    if package_dir.exists():
+        raise FileExistsError(
+            f"{package_dir} already exists. "
+            "Refusing to overwrite an existing package."
+        )
 
     model_path, booster, features, candidate_metadata = (
         load_candidate(candidate_dir)
@@ -392,22 +509,22 @@ def build_package(candidate_dir):
     print("Candidate run:", candidate_metadata["run_id"])
     print("Features:", len(features))
 
-    normals = build_normals(
-        np.sort(
-            pd.read_parquet(
-                config.NORMALS_PATH,
-                columns=["key"],
-            )["key"].unique()
-        )
+    normals_source = pd.read_parquet(
+        config.NORMALS_PATH,
+        columns=["key"],
     )
 
-    keys = np.sort(normals["key"].unique())
+    keys = np.sort(normals_source["key"].unique())
 
+    if len(keys) == 0:
+        raise ValueError("No grid points were found in the normals file.")
+
+    normals = build_normals(keys)
     points = build_points(keys)
 
-    lookup, lookup_origins = build_lookup(
+    lookup, lookup_origins, prediction_path = build_lookup(
+        candidate_metadata,
         keys,
-        points,
         features,
     )
 
@@ -418,6 +535,7 @@ def build_package(candidate_dir):
         features,
         points,
         lookup_origins,
+        prediction_path,
     )
 
     package_dir.mkdir(parents=True)
@@ -427,7 +545,11 @@ def build_package(candidate_dir):
         package_dir / "model.txt",
     )
 
-    with open(package_dir / "feature_list.json", "w") as f:
+    with open(
+        package_dir / "feature_list.json",
+        "w",
+        encoding="utf-8",
+    ) as f:
         json.dump(
             {
                 "features": list(features),
@@ -460,7 +582,11 @@ def build_package(candidate_dir):
         index=False,
     )
 
-    with open(package_dir / "metadata.json", "w") as f:
+    with open(
+        package_dir / "metadata.json",
+        "w",
+        encoding="utf-8",
+    ) as f:
         json.dump(metadata, f, indent=2)
 
     # Check that CSV serialization does not change model predictions.
@@ -492,9 +618,10 @@ def build_package(candidate_dir):
     print("Lookup rows:", len(lookup))
     print("Prediction difference after CSV round trip:", csv_diff)
 
-    assert csv_diff < 1e-6, (
-        "Lookup CSV round trip changed model predictions."
-    )
+    if csv_diff >= 1e-6:
+        raise ValueError(
+            "Lookup CSV round trip changed model predictions."
+        )
 
     expected_files = {
         "model.txt",
@@ -512,9 +639,10 @@ def build_package(candidate_dir):
         if path.is_file()
     }
 
-    assert actual_files == expected_files, (
-        f"Unexpected package contents: {actual_files}"
-    )
+    if actual_files != expected_files:
+        raise ValueError(
+            f"Unexpected package contents: {actual_files}"
+        )
 
     total_size = 0.0
 
@@ -524,7 +652,9 @@ def build_package(candidate_dir):
         print(f"{path.name:22s} {size_mb:6.2f} MB")
 
     print(f"Total package size: {total_size:.2f} MB")
-    assert total_size < 20, "Serving package exceeds 20 MB."
+
+    if total_size >= 20:
+        raise ValueError("Serving package exceeds 20 MB.")
 
     print("Package created:", package_dir)
 
@@ -532,12 +662,14 @@ def build_package(candidate_dir):
 
 
 def main():
-    parser = argparse.ArgumentParser()
+    parser = argparse.ArgumentParser(
+        description="Build the serving package for a rainfall candidate."
+    )
 
     parser.add_argument(
         "--candidate-dir",
         required=True,
-        help="Path to the candidate directory containing model.txt.",
+        help="Path to the candidate directory.",
     )
 
     args = parser.parse_args()

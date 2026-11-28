@@ -31,7 +31,7 @@ sys.path.insert(0, str(SRC_DIR))
 sys.path.insert(0, str(PRECIPITATION_DIR))
 
 import config
-import package_model
+from training import package_model
 from quality import rain_gates
 
 ALIAS = config.CHAMPION_ALIAS

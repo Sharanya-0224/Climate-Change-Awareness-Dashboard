@@ -76,19 +76,59 @@ def load_candidate(candidate_dir):
     return booster, features, metadata, model_path
 
 
-def load_training_data(features):
+
+def load_training_data(features, metadata):
     columns = [
         "key", "year", "month",
         "target_z", "target_mm",
         "target_mean", "target_sd",
     ] + list(features)
 
-    df = pd.read_parquet(config.DATA_PATH, columns=columns)
+    historical_path = metadata.get("historical_dataset_path")
+    additional_paths = metadata.get("additional_dataset_paths", [])
 
-    assert len(df) > 0, "Training dataset is empty"
-    assert df[["target_z"] + list(features)].notna().all().all(), (
-        "Training dataset contains missing target or feature values"
+    assert historical_path, (
+        "Candidate metadata is missing historical_dataset_path."
     )
+
+    if isinstance(additional_paths, str):
+        additional_paths = [additional_paths]
+
+    source_paths = [historical_path] + list(additional_paths)
+
+    frames = []
+
+    for source in source_paths:
+        path = Path(source)
+
+        if not path.is_absolute():
+            path = config.REPO_ROOT / path
+
+        assert path.exists(), f"Training dataset not found: {path}"
+
+        df_part = pd.read_parquet(path, columns=columns)
+
+        assert len(df_part) > 0, f"Dataset is empty: {path}"
+        assert df_part[columns].notna().all().all(), (
+            f"Dataset contains missing required values: {path}"
+        )
+
+        frames.append(df_part)
+
+    df = pd.concat(frames, ignore_index=True)
+
+    assert not df.duplicated(
+        ["key", "year", "month"]
+    ).any(), "Combined training data contains duplicate key-year-month rows."
+
+    assert np.isfinite(
+        df[["target_z", "target_mm", "target_mean", "target_sd"]
+           + list(features)].to_numpy(dtype="float64")
+    ).all(), "Combined training data contains non-finite values."
+
+    df = df.sort_values(
+        ["year", "month", "key"]
+    ).reset_index(drop=True)
 
     return df
 
@@ -510,7 +550,7 @@ def run_all(
     print("Training years:", metadata["training_years"])
     print("Features:", len(features))
 
-    df = load_training_data(features)
+    df = load_training_data(features, metadata)
 
     print("Training rows:", len(df))
 
