@@ -5,8 +5,11 @@ Initial registration:
     Technical gates + positive in-sample climatology eligibility.
 
 Future registrations:
-    Technical gates + positive candidate-versus-champion MSE skill difference
-    on the same independent evaluation dataset.
+    Technical gates + independent candidate-versus-champion comparison.
+
+Pending registration:
+    Technical gates only. Register the candidate without promoting it,
+    until independent evaluation becomes available.
 
 The candidate run ID and registered model name are read from candidate metadata.
 MLflow assigns the registry version automatically.
@@ -57,9 +60,12 @@ def parse_args():
 
     parser.add_argument(
         "--mode",
-        choices=["initial", "compare"],
+        choices=["initial", "compare", "pending"],
         required=True,
-        help="Initial registration or future candidate-versus-champion comparison.",
+        help=(
+            "Choose initial registration, candidate comparison, "
+            "or pending registration awaiting independent evaluation."
+        ),
     )
 
     parser.add_argument(
@@ -75,6 +81,12 @@ def parse_args():
 
     if args.mode == "initial" and args.evaluation_path is not None:
         parser.error("--evaluation-path is only used in compare mode.")
+
+    if args.mode == "pending" and args.evaluation_path is not None:
+        parser.error(
+            "--evaluation-path is not used in pending mode. "
+            "The candidate will await independent evaluation."
+        )    
 
     return args
 
@@ -177,7 +189,7 @@ def prepare_serving_package(candidate_dir, run_id):
     package_dir = candidate_dir / "rain_package"
 
     if not package_dir.exists():
-        print("\nBuilding Version 2 serving package...")
+        print("\nBuilding candidate serving package...")
         package_model.build_package(candidate_dir)
     else:
         print("\nExisting candidate serving package found. Validating it...")
@@ -337,11 +349,17 @@ def run_quality_checks(
                 "Existing champion will be retained."
             )
 
+    elif mode == "pending":
+        print(
+            "\nTechnical gates passed. "
+            "Candidate will be registered without promotion."
+        )
+
     return table, comparison
 
 
 def get_blocking_gate_counts(table, mode):
-    """Count only gates that determine promotion eligibility."""
+    """Count the gates required for the selected registration mode."""
 
     technical = table[
         table["category"] == "technical"
@@ -366,6 +384,10 @@ def get_blocking_gate_counts(table, mode):
             [blocking, comparison_gate],
             ignore_index=True,
         )
+
+    elif mode == "pending":
+        # only technical gates are required before independent evaluation
+        blocking = technical.copy()
 
     if blocking.empty:
         raise RuntimeError("No blocking quality gates were found.")
@@ -405,7 +427,7 @@ def register_candidate(
     package_dir,
     mode,
 ):
-    """Register the original model and promote it after all checks succeed."""
+    """Register a candidate and promote it after all checks succeed."""
 
     run_id = metadata["run_id"]
     registered_name = metadata["registered_name"]
@@ -528,8 +550,19 @@ def register_candidate(
             "promotion_mode": mode,
             "evaluation_status": metadata["evaluation_status"],
             "git_commit": metadata["git_commit"],
-            "gates_passed": f"{blocking_passed}/{blocking_total}",
         }
+
+        if mode == "pending":
+            version_tags.update({
+                "technical_gates_passed": f"{blocking_passed}/{blocking_total}",
+                "promotion_status": "pending_evaluation",
+                "evaluation_status": "awaiting_independent_evaluation",
+            })
+        else:
+            version_tags.update({
+                "gates_passed": f"{blocking_passed}/{blocking_total}",
+                "promotion_status": "champion",
+            })
 
         if comparison is not None:
             comparison_metrics = comparison["comparison"]
@@ -565,32 +598,48 @@ def register_candidate(
         )
 
         # Promote only after registration and version metadata succeed.
-        client.set_registered_model_alias(
-            registered_name,
-            ALIAS,
-            version,
-        )
+        if mode != "pending":
+            client.set_registered_model_alias(
+                registered_name,
+                ALIAS,
+                version,
+            )
+        else:
+            print(
+                "\nPending candidate registered. "
+                "Champion alias has not been changed."
+            )
 
-    # Update only the local candidate metadata after successful promotion.
-    # The uploaded serving package metadata remains registered_version=None.
-    metadata["registered_version"] = version
-    metadata["registered_alias"] = ALIAS
-    metadata["registration_run_id"] = registration_run_id
-    metadata["promotion_status"] = "champion"
-    metadata["promotion_mode"] = mode
+        # update local candidate metadata after registration
+        metadata["registered_version"] = version
+        metadata["registration_run_id"] = registration_run_id
+        metadata["promotion_mode"] = mode
 
-    with open(metadata_path, "w") as f:
-        json.dump(metadata, f, indent=2)
+        if mode == "pending":
+            metadata["promotion_status"] = "pending_evaluation"
+            metadata["evaluation_status"] = "awaiting_independent_evaluation"
+        else:
+            metadata["registered_alias"] = ALIAS
+            metadata["promotion_status"] = "champion"
 
-    print("\nRegistration successful.")
-    print("Registered model:", registered_name)
-    print("Registry version:", version)
-    print("Training run:", run_id)
-    print("Registration run:", registration_run_id)
-    print("Champion alias:", ALIAS)
-    print("Blocking gates passed:", f"{blocking_passed}/{blocking_total}")
-    print("Candidate metadata updated:", metadata_path)
-    print("Serving package uploaded:", "rain_package/")
+        with open(metadata_path, "w") as f:
+            json.dump(metadata, f, indent=2)
+
+        print("\nRegistration successful.")
+        print("Registered model:", registered_name)
+        print("Registry version:", version)
+        print("Training run:", run_id)
+        print("Registration run:", registration_run_id)
+        print("Blocking gates passed:", f"{blocking_passed}/{blocking_total}")
+
+        if mode == "pending":
+            print("Promotion status: pending independent evaluation")
+            print("Champion alias unchanged:", ALIAS)
+        else:
+            print("Champion alias:", ALIAS)
+
+        print("Candidate metadata updated:", metadata_path)
+        print("Serving package uploaded:", "rain_package/")
 
 
 def main():
