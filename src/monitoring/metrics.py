@@ -185,11 +185,15 @@ def read_model_quality():
     """{model key: quality dict} from model_store/versions.json (see download_models.py).
     The key is the first part of the registered name: m1_country_emissions -> m1.
 
-    The rain model records its results differently from the climate models, so two
-    things are filled in from where rain does keep them:
+    The rain model records its results differently from the climate models, so these
+    are filled in from where rain does keep them:
       - gates: its registry tag reads "9/9" (passed/total), saved as "gates" in versions.json;
-      - training years: "training_years" in the rain package's metadata.json.
-    Its exam skill and model type are left empty until we agree which numbers to show."""
+      - training years: "training_years" in the rain package's metadata.json;
+      - exam skill: "test_skill" in the same file (0.0216 = 2.16%), the value the rain
+        owner asked to show. NOTE the definition differs: rain's skill is % smaller MSE
+        than climatology on its unseen test years; m1-m3 use % smaller RMSE than their
+        baseline. Do not compare the rain number with the others one-to-one;
+      - model type: "lightgbm", if the file records a lightgbm_version."""
     import re
     path = Path(os.getenv("MODEL_DIR", "model_store")) / "versions.json"
     out = {}
@@ -203,12 +207,16 @@ def read_model_quality():
                 counted = re.fullmatch(r"\s*(\d+)\s*/\s*(\d+)\s*", str(entry.get("gates", "")))
                 if counted:
                     quality["gates_passed"], quality["gates_total"] = int(counted[1]), int(counted[2])
-            if key == "rain" and not quality.get("years"):
+            if key == "rain":
                 meta = Path(os.getenv("RAIN_MODEL_DIR", "rain_package")) / "metadata.json"
                 if meta.exists():
-                    years = json.loads(meta.read_text()).get("training_years")
-                    if years:
-                        quality["years"] = str(years)
+                    recorded = json.loads(meta.read_text())
+                    if not quality.get("years") and recorded.get("training_years"):
+                        quality["years"] = str(recorded["training_years"])
+                    if quality.get("final_exam_skill_pct") is None and recorded.get("test_skill") is not None:
+                        quality["final_exam_skill_pct"] = round(float(recorded["test_skill"]) * 100, 4)
+                    if not quality.get("champion") and recorded.get("lightgbm_version"):
+                        quality["champion"] = "lightgbm"
             if quality.get("gates_total") or len(quality) > 2:
                 out[key] = quality
     except Exception as e:

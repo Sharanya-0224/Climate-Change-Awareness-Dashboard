@@ -285,3 +285,37 @@ def test_rain_quality_comes_from_its_registry_tag_and_package(tmp_path, monkeypa
     assert 'model_training_info{champion="unknown",model="rain",years="1901-2002"} 1.0' in text
     assert 'model_exam_skill_pct{model="rain"}' not in text          # not invented
     assert 'model_gates_passed{model="m2"}' not in text
+
+
+def test_rain_skill_and_model_type_come_from_its_package(tmp_path, monkeypatch):
+    """The rain package records test_skill (a share, 0.0216) and its LightGBM version.
+    The dashboard shows them as 2.16 % and "lightgbm"; nothing is typed in by hand."""
+    pytest.importorskip("prometheus_client")
+    from monitoring import metrics
+    monkeypatch.setenv("MODEL_DIR", str(tmp_path))
+    monkeypatch.setenv("RAIN_MODEL_DIR", str(tmp_path / "rain"))
+    (tmp_path / "rain").mkdir()
+    (tmp_path / "rain" / "metadata.json").write_text(json.dumps(
+        {"training_years": "1901-2002", "test_skill": 0.0216, "lightgbm_version": "4.7.0"}))
+    (tmp_path / "versions.json").write_text(json.dumps({
+        "rain_v2_3month_lgbm": {"version": "2", "gates": "9/9", "quality": {}}}))
+    text = metrics.metrics_response()[0].decode()
+    assert 'model_exam_skill_pct{model="rain"} 2.16' in text
+    assert 'model_training_info{champion="lightgbm",model="rain",years="1901-2002"} 1.0' in text
+
+
+def test_rain_values_from_the_registry_win_over_the_package(tmp_path, monkeypatch):
+    """If the registry run ever records these itself, that is what is shown."""
+    pytest.importorskip("prometheus_client")
+    from monitoring import metrics
+    monkeypatch.setenv("MODEL_DIR", str(tmp_path))
+    monkeypatch.setenv("RAIN_MODEL_DIR", str(tmp_path / "rain"))
+    (tmp_path / "rain").mkdir()
+    (tmp_path / "rain" / "metadata.json").write_text(json.dumps(
+        {"training_years": "1901-2002", "test_skill": 0.0216, "lightgbm_version": "4.7.0"}))
+    (tmp_path / "versions.json").write_text(json.dumps({
+        "rain_v2_3month_lgbm": {"version": "3", "gates": "9/9", "quality": {
+            "final_exam_skill_pct": 3.5, "champion": "ridge", "years": "1901-2025"}}}))
+    text = metrics.metrics_response()[0].decode()
+    assert 'model_exam_skill_pct{model="rain"} 3.5' in text
+    assert 'model_training_info{champion="ridge",model="rain",years="1901-2025"} 1.0' in text

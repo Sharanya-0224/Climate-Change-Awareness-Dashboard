@@ -236,7 +236,9 @@ def build(cloud):
         "One row per model. Version, model type, training years, gates and exam skill come from the "
         "MLflow registry (the version carrying the 'champion' alias): a model is served only if every "
         "quality gate passed. Exam skill = how much better than the simple baseline on the final, "
-        "unseen exam. The last three columns are live traffic.")
+        "unseen exam. For m1-m3 that is % smaller RMSE; for rain it is % smaller MSE than "
+        "climatology, so do not compare rain's number with the others one-to-one. "
+        "The last three columns are live traffic.")
     p["transformations"] = [
         {"id": "merge", "options": {}},
         {"id": "organize", "options": {
