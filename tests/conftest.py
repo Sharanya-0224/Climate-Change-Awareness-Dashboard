@@ -38,3 +38,12 @@ def m2():
 def m3():
     df = _load("m3_india_temp.csv")
     return df.sort_values(["cell_id", "year", "month"]).reset_index(drop=True)
+
+
+@pytest.fixture(autouse=True)
+def _tests_never_use_real_monitoring_services(monkeypatch):
+    """If the terminal has the real Grafana Cloud settings (LOKI_URL, tokens), the tests
+    would send their made-up predictions to the real Loki. Remove the settings for every
+    test; tests that need them set their own (pointing at a fake server)."""
+    for name in ("LOKI_URL", "LOKI_USER", "LOKI_TOKEN", "LOKI_READ_TOKEN", "METRICS_TOKEN", "APP_ENV"):
+        monkeypatch.delenv(name, raising=False)

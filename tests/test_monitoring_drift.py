@@ -26,6 +26,10 @@ def log_file(tmp_path, monkeypatch):
 
 
 # ---------------------------------------------------------------- drift decision
+def test_window_sizes_are_the_measured_ones():
+    assert drift_check.DEFAULT_WINDOW == 1000 and drift_check.MIN_ROWS == 500
+
+
 def test_drift_rule_is_at_least_30_percent_of_columns():
     assert drift_check.DRIFT_SHARE_THRESHOLD == 0.30
     assert drift_check.decide(0.30) is True
@@ -80,7 +84,8 @@ def test_drift_check_writes_latest_json_history_and_report(tmp_path, log_file, m
     for i in range(60):
         plog.log_prediction("m2", "2", "/predict/co2_growth", {"a": float(i), "b": 1.0}, 2.0,
                             scenario="drift")
-    r = drift_check.check("m2", out_dir=tmp_path / "reports")
+    r = drift_check.check("m2", out_dir=tmp_path / "reports", min_rows=50)
+    assert r["window_reliable"] is False and "sampling noise" in r["window_note"]
     assert r["drift_detected"] is True and r["drift_share"] == 0.5
     assert r["model_versions_seen"] == ["2"] and r["scenarios_in_window"] == {"drift": 60}
     folder = tmp_path / "reports" / "m2"
@@ -168,3 +173,103 @@ def test_p_value_tests_drift_when_small_distances_when_large():
     assert drift_check.column_drifted("Jensen-Shannon distance", 0.2, 0.1) is True
     assert drift_check.column_drifted("PSI", 0.05, 0.1) is False
     assert drift_check.column_drifted("Wasserstein distance (normed)", None, 0.1) is None
+
+
+# ---------------------------------------------------------------- production source: Loki
+def test_drift_check_can_read_the_deployed_apis_records_from_loki(tmp_path, monkeypatch):
+    import pandas as pd
+    from monitoring import loki
+    spec = SimpleNamespace(MONITORED_COLUMNS=["a"],
+                           load_reference=lambda: pd.DataFrame({"a": [0.0] * 60}))
+    monkeypatch.setattr(drift_check.model_specs, "get", lambda key: spec)
+    asked = {}
+
+    def fake_fetch(kind, model, env, hours, limit):
+        asked.update(kind=kind, model=model, env=env, hours=hours)
+        ok = [{"ts": "t", "model": "m2", "version": "2", "endpoint": "/x", "inputs": {"a": float(i)},
+               "output": 1.0, "flags": {}, "latency_ms": 1.0, "status": "ok", "scenario": "drift"}
+              for i in range(70)]
+        return ok + [dict(ok[0], status="error")]
+    monkeypatch.setattr(loki, "fetch", fake_fetch)
+    monkeypatch.setattr(drift_check, "run_evidently", lambda ref, cur, html_path=None: {
+        "metrics": [{"metric_name": "DriftedColumnsCount", "value": {"count": 1.0, "share": 1.0}}]})
+
+    r = drift_check.check("m2", out_dir=tmp_path, last=60, min_rows=50, source="loki", env="render", hours=6)
+    assert asked == {"kind": "prediction", "model": "m2", "env": "render", "hours": 6}
+    assert r["rows_current"] == 60 and r["source"] == "Loki (env=render, last 6 h)"
+    saved = Path(r["window_file"]).read_text().splitlines()
+    assert len(saved) == 60                                   # exactly the window that was judged
+    assert json.loads(saved[-1])["inputs"] == {"a": 69.0}      # the newest record, error row left out
+
+
+# ---------------------------------------------------------------- threshold sensitivity table
+def test_threshold_table_counts_verdicts_per_threshold():
+    import pandas as pd
+    from monitoring import threshold_table as tt
+    df = pd.DataFrame([
+        {"model": "m3", "scenario": "normal", "seed": 1, "watched_columns": 8, "drift_share": 0.0},
+        {"model": "m3", "scenario": "normal", "seed": 2, "watched_columns": 8, "drift_share": 0.125},
+        {"model": "m3", "scenario": "drift", "seed": 1, "watched_columns": 8, "drift_share": 0.625},
+        {"model": "m3", "scenario": "drift", "seed": 2, "watched_columns": 8, "drift_share": 0.625}])
+    table = tt.summary(df)
+    normal, drift = table.iloc[0], table.iloc[1]
+    assert normal["drift share (lowest to highest)"] == "0% to 12%"
+    assert normal["DRIFT at 20%"] == "0 of 2" and drift["DRIFT at 50%"] == "2 of 2"
+    assert tt.verdict_is_stable(df) is True
+    df.loc[1, "drift_share"] = 0.25                   # a normal batch above 20%: no longer stable
+    assert tt.verdict_is_stable(df) is False
+    assert tt.summary(df).iloc[0]["DRIFT at 20%"] == "1 of 2"
+
+
+def test_threshold_table_runs_every_batch_through_the_drift_check(monkeypatch):
+    import pandas as pd
+    from monitoring import threshold_table as tt
+    spec = SimpleNamespace(
+        MONITORED_COLUMNS=["a"], load_reference=lambda: pd.DataFrame({"a": [0.0] * 10}),
+        scenario_requests=lambda scenario, n, seed=None: [("POST", "/x", {"a": float(seed)})] * n)
+    monkeypatch.setattr(tt.model_specs, "get", lambda key: spec)
+    monkeypatch.setattr(tt.drift_check, "run_evidently", lambda ref, cur, html_path=None: {
+        "metrics": [{"metric_name": "DriftedColumnsCount",
+                     "value": {"count": float(cur["a"].iloc[0] > 1), "share": float(cur["a"].iloc[0] > 1)}}]})
+    rows = tt.batches("m2", "drift", 20, [1, 2, 3])
+    assert [r["drift_share"] for r in rows] == [0.0, 1.0, 1.0]
+    assert rows[0]["requests"] == 20 and rows[0]["watched_columns"] == 1
+
+
+def test_threshold_table_works_for_a_grouped_model_with_its_own_input_table(monkeypatch):
+    """The rain case: watched columns are not request fields, and comparison is by group."""
+    import pandas as pd
+    from monitoring import threshold_table as tt
+    ref = pd.DataFrame({"z": [0.0] * 40 + [5.0] * 40, "region": ["north"] * 40 + ["south"] * 40})
+    seen = {}
+
+    def fake_evidently(reference, current, html_path=None):
+        seen["ref_mean"], seen["cur_cols"] = float(reference["z"].mean()), list(current.columns)
+        return {"metrics": [{"metric_name": "DriftedColumnsCount", "value": {"count": 0.0, "share": 0.0}}]}
+    spec = SimpleNamespace(
+        MONITORED_COLUMNS=["z"], GROUP_COLUMNS=["region"], load_reference=lambda: ref,
+        scenario_table=lambda scenario, n, seed: pd.DataFrame({"z": [5.1] * n, "lat": [10.0] * n}),
+        prepare_current=lambda df: df.assign(region="south"))          # adds the group column
+    monkeypatch.setattr(tt.model_specs, "get", lambda key: spec)
+    monkeypatch.setattr(tt.drift_check, "run_evidently", fake_evidently)
+    rows = tt.batches("rain", "normal", 30, [1])
+    assert seen["ref_mean"] == 5.0            # compared only with the south rows of the reference
+    assert seen["cur_cols"] == ["z"] and rows[0]["drift_share"] == 0.0
+
+
+def test_threshold_table_names_the_lowest_threshold_without_mistakes():
+    import pandas as pd
+    from monitoring import threshold_table as tt
+    df = pd.DataFrame(
+        [{"model": "m1", "scenario": "normal", "seed": s, "watched_columns": 4, "drift_share": share}
+         for s, share in enumerate([0.0, 0.25, 0.0, 0.25])] +
+        [{"model": "m1", "scenario": "drift", "seed": s, "watched_columns": 4, "drift_share": 0.75}
+         for s in range(4)])
+    errors = tt.errors_by_threshold(df)
+    at20, at30 = errors.iloc[0], errors.iloc[1]
+    assert at20["false alarms (normal called DRIFT)"] == "2 of 4"      # 25% >= 20%
+    assert at30["false alarms (normal called DRIFT)"] == "0 of 4"
+    assert at30["missed (drift called no drift)"] == "0 of 4"
+    assert tt.lowest_clean_threshold(df) == 0.30
+    df.loc[df.scenario == "normal", "drift_share"] = 0.75              # nothing separates them
+    assert tt.lowest_clean_threshold(df) is None

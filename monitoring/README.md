@@ -22,11 +22,11 @@ cd monitoring && docker compose up -d --build && cd ..
 
 ```bash
 # 1. normal traffic, then check: expect "no drift"
-python src/monitoring/simulate.py --model m3 --scenario normal --n 200 --seed 1
+python src/monitoring/simulate.py --model m3 --scenario normal --n 1000 --seed 1
 python src/monitoring/drift_check.py --model m3
 
 # 2. drifted traffic, then check: expect "DRIFT DETECTED"
-python src/monitoring/simulate.py --model m3 --scenario drift --n 200 --seed 2
+python src/monitoring/simulate.py --model m3 --scenario drift --n 1000 --seed 2
 python src/monitoring/drift_check.py --model m3
 
 # 3. the trigger decides what to do (dry run first)
@@ -45,7 +45,7 @@ Evidence it leaves behind (commit `reports/monitoring/`, never `logs/`):
 - **Model keys:** `m1`, `m2`, `m3`, `rain`
 - **Prediction log:** call `monitoring.prediction_log.log_prediction(...)`, which writes one JSON line to `logs/predictions.jsonl`
 - **Per-model file:** `src/monitoring/models/<file>.py` provides `MONITORED_COLUMNS`, `load_reference()`, `scenario_requests(scenario, n, seed=None)` and `RETRAIN_COMMAND`
-- **Drift rule:** Evidently `DataDriftPreset`. Drift is declared when at least 30% of the watched columns drift. The 30% is our own judgment call.
+- **Drift rule:** Evidently `DataDriftPreset` on the last 1,000 predictions (at least 500). Drift is declared when at least 30% of the watched columns drift. Both numbers come from a measurement: `reports/monitoring/threshold_sensitivity*.md`.
 
 ## Stop
 

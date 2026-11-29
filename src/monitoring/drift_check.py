@@ -10,7 +10,8 @@ data the model was trained on?
 How it works
   1. reference = the training inputs (monitoring/models/<...>.load_reference())
   2. current   = the latest predictions' inputs from logs/predictions.jsonl
-                 (by default the last 200: a "sliding window" of recent traffic)
+                 (by default the last 1,000: a "sliding window" of recent traffic; at least
+                 500 are needed, because smaller batches gave false alarms when we measured)
   3. Evidently's DataDriftPreset compares each watched column, reference vs current,
      with a statistical test chosen by Evidently for the column's type and size,
      and says which columns drifted.
@@ -68,8 +69,16 @@ from monitoring.logging_setup import get_logger, setup_logging    # noqa: E402
 from monitoring.prediction_log import log_path, read_predictions, records_to_table  # noqa: E402
 
 DRIFT_SHARE_THRESHOLD = 0.30      # our judgment call, see the docstring
-DEFAULT_WINDOW = 200              # last N predictions checked (judgment call)
-MIN_ROWS = 50                     # fewer than this and the tests have too little to go on
+# Window sizes come from a measurement, not a guess (threshold_table.py, 29 Nov 2026,
+# reports/monitoring/threshold_sensitivity*.md): batches of normal traffic drawn from the
+# training data were called drift at the 30% rule in
+#     200 predictions : m1 3 of 5 batches, m3 2 of 5   (false alarms)
+#     500 predictions : 0 of 20 for every model
+#   1,000 predictions : 0 of 20 for every model
+# while drifted batches were caught every time at all three sizes. A small batch never matches
+# the training data exactly, and at 200 that mismatch is as large as Evidently's per-column limit.
+DEFAULT_WINDOW = 1000             # last N predictions checked
+MIN_ROWS = 500                    # the check refuses fewer (override with --min-rows: marked unreliable)
 SEED = 42                         # the matched reference is a random sample: same seed, same sample
 OUT_DIR = Path("reports/monitoring")
 
@@ -276,6 +285,10 @@ def check(key, log_file=None, scenario=None, last=DEFAULT_WINDOW, min_rows=MIN_R
         "threshold": threshold,
         "drift_detected": detected,
         "drift_detected_num": 1 if detected else 0,      # a number, for Grafana panels
+        "window_reliable": bool(len(current) >= MIN_ROWS),
+        "window_note": ("" if len(current) >= MIN_ROWS else
+                        f"only {len(current)} predictions: below the {MIN_ROWS} at which we measured "
+                        f"no false alarms, so a DRIFT verdict here may be sampling noise"),
         "columns": summary["columns"],
         "report_html": str(html),
         "source": str(log_file),
@@ -311,6 +324,7 @@ def publish(result, env):
     if not loki.sending_enabled():
         return "NOT PUBLISHED: set LOKI_URL, LOKI_USER and LOKI_TOKEN (write token) first"
     loki.send_drift_result(result, env)
+    loki.send_drift_columns(result, env)          # one record per column, for the dashboard
     if loki.flush(15) and loki.stats["failed_batches"] == 0:
         return f"published to Grafana Cloud (Loki, env={env}, kind=drift)"
     return "NOT PUBLISHED: Loki did not accept the result (see the warning above)"
@@ -379,6 +393,8 @@ def main(argv=None):
         for name, res in g.get("by_group", {}).items():
             print(f"  {name:<32} {res.get('result') or ('DRIFT' if res['drift_detected'] else 'ok')}"
                   + (f"  share {res['drift_share']:.2f}" if 'drift_share' in res else ""))
+    if not r["window_reliable"]:
+        print(f"WARNING: {r['window_note']}")
     print("RESULT: DRIFT DETECTED" if r["drift_detected"] else "RESULT: no drift")
     print(f"report: {r['report_html']}")
     if a.publish:
