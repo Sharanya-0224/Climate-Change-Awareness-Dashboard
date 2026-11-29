@@ -32,8 +32,6 @@ Predicts the **three-month cumulative rainfall anomaly** (months $t+1$ to $t+3$ 
 
 ## 6. Performance
 * **Unseen test MSE skill (2014–2025):** `0.0216` (small positive skill overall; forecasts in regions or seasons without statistically positive skill are flagged with `has_skill=false`).
-* **Gate table (`reports/registry/rain_v2_3month_lgbm_gates.csv`):**
-
 * **Gate table (`reports/registry/rain_v2_3month_lgbm_gates.csv` — 10/10 passed):**
 
 | Gate | Value | Threshold | Passed | Reason |
@@ -64,7 +62,10 @@ Predicts the **three-month cumulative rainfall anomaly** (months $t+1$ to $t+3$ 
 * **Prediction logging & metrics:** `GET /rain/forecast` and `POST /rain/predict` log every request to `logs/predictions.jsonl` with `model="rain"`, served version, `lat`, `lon`, origin `month`, all 15 time features, `pred_z`, and warning flags (`clipped_at_zero`, `low_skill`, `beyond_test_period`). Prometheus scrapes `/metrics` for request counts, latency, `model_info`, out-of-range flags, rolling 100-prediction mean, and drift gauges.
 * **Monitored columns (8):** `rain_z_t`, `rain_z_roll3`, `rain_z_roll6`, `nino34_t`, `nino34_mean3`, `nino34_chg3`, `dmi_t`, `dmi_mean3`.
 * **Grouped drift comparison:** Uses a 5,000-row 1901–2025 reference table stratified across 16 `region × season` groups (`reports/monitoring/rain/reference_dataset.parquet`). `drift_check.py` derives `region` (nearest $0.25^\circ$ grid point) and `season` (from origin `month`) and builds a matched reference in the exact group proportions of incoming traffic so seasonal shifts are not misclassified as drift.
-* **Drift rule & sensitivity (B7):** Evidently `DataDriftPreset` flags drift when **≥30%** of monitored columns drift (3+ of 8). On 200-row validation batches, normal traffic produced 0/8 drifted (`0.00`) and 2026 drift traffic produced 7/8 drifted (`0.88`). *[FILL B7 summary from `reports/monitoring/threshold_sensitivity_rain.md` once run.]*
+* **Drift rule & sensitivity (B7):** Evidently `DataDriftPreset` flags drift when **≥30%** of monitored columns drift (3+ of 8). Threshold sensitivity across 5 random seeds per batch size (`reports/monitoring/n{200,500,1000}/threshold_sensitivity_rain.{md,csv}`):
+  * `n=200`: `normal` 25%–88% (2/5 false alarms at 30%), `drift` 75%–100% (5/5 detected at all thresholds) — too small across 16 `region × season` groups.
+  * `n=500`: `normal` 0%–38% (1/5 false alarms at 30%; 0/5 at 40%–50%), `drift` 75%–100% (5/5 detected at all thresholds).
+  * `n=1000` (production window): `normal` 0%–25% (`0/5` false alarms at 30%, 40%, 50%; `1/5` at 20%), `drift` 75%–100% (`5/5` detected at all thresholds). **30%** is the lowest clean threshold at `n=1000`, with no false alarms and no misses.
 * **Retraining trigger:** Drift is a monitoring signal only—`RETRAIN_COMMAND` runs `precipitation/src/training/run_retraining.py` to build data, refit a candidate, run gates, and validate the serving package without automatically registering or promoting a new champion.
 
 ## 9. Version History

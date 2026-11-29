@@ -1,0 +1,11 @@
+model,scenario,seed,requests,watched_columns,drifted_columns,drift_share
+rain,normal,1,1000,8,0,0.0
+rain,normal,2,1000,8,0,0.0
+rain,normal,3,1000,8,0,0.0
+rain,normal,4,1000,8,0,0.0
+rain,normal,5,1000,8,2,0.25
+rain,drift,1,1000,8,6,0.75
+rain,drift,2,1000,8,7,0.875
+rain,drift,3,1000,8,7,0.875
+rain,drift,4,1000,8,8,1.0
+rain,drift,5,1000,8,7,0.875
