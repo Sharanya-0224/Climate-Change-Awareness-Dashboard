@@ -87,3 +87,29 @@ def test_m1_growth_raises_emissions_and_long_horizon_is_flagged(model_m1):
     assert base["beyond_tested_horizon"] is False
     far = service.predict_country_emissions(model_m1, 1000.0, 5.0, 10.0, L.TESTED_YEARS_AHEAD + 5)
     assert far["beyond_tested_horizon"] is True
+
+
+# ---------------------------------------------------------------- the what-if limit follows the model
+def test_m3_model_remembers_the_highest_co2_it_was_trained_on(m3):
+    from climate_models.m3_model import INPUT_COLS, MODELS, TARGET, M3Model, co2_forcing_from_ppm
+    early = m3[m3.year <= 2000]
+    model = M3Model(**MODELS["linear_co2"]).fit(early[INPUT_COLS], early[TARGET])
+    expected = 280.0 * math.exp(early["co2_forcing"].max() / 5.35)
+    assert model.trained_co2_ppm_max_ == pytest.approx(expected, abs=0.01)
+    assert float(co2_forcing_from_ppm(model.trained_co2_ppm_max_)) == pytest.approx(early["co2_forcing"].max(), abs=1e-3)
+
+
+def test_what_if_flag_uses_the_served_models_own_limit(m3):
+    """A model trained to 2000 has seen about 370 ppm: 400 ppm is a what-if for IT, even though
+    400 is below the fixed limit kept for the first registered versions (424.61)."""
+    from api import limits as L
+    from api.service import predict_india_temperature
+    from climate_models.m3_model import INPUT_COLS, MODELS, TARGET, M3Model
+    early = m3[m3.year <= 2000]
+    model = M3Model(**MODELS["linear_co2"]).fit(early[INPUT_COLS], early[TARGET])
+    assert model.trained_co2_ppm_max_ < 400 < L.TRAINED_CO2_PPM_MAX
+    out = predict_india_temperature(model, lat=26.9, lon=75.8, year=2030, month=5, co2_ppm=400)
+    assert out["beyond_training_range"] is True and str(model.trained_co2_ppm_max_) in out["note"]
+    del model.trained_co2_ppm_max_                       # like the versions registered before this change
+    out = predict_india_temperature(model, lat=26.9, lon=75.8, year=2030, month=5, co2_ppm=400)
+    assert out["beyond_training_range"] is False

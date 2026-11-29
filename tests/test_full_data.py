@@ -43,11 +43,15 @@ def test_full_m3_no_duplicate_square_months(full_m3):
 def test_full_m3_every_square_has_enough_months(full_m3):
     """Squares with more than 30% missing months were dropped, so each kept square has at least 70%."""
     months_per_square = full_m3.groupby("cell_id").size()
-    assert (months_per_square >= 0.7 * 888).all(), months_per_square.min()
+    all_months = 12 * (full_m3["year"].max() - full_m3["year"].min() + 1)     # 888 for 1951-2024
+    assert (months_per_square >= 0.7 * all_months).all(), months_per_square.min()
 
 
-def test_full_m3_years_cover_1951_to_2024(full_m3):
-    assert full_m3["year"].min() == 1951 and full_m3["year"].max() == 2024
+def test_full_m3_years_start_1951_and_have_no_gap(full_m3):
+    """The last year grows when new data arrives (2024, then 2025, ...); no year may be missing."""
+    years = sorted(full_m3["year"].unique())
+    assert years[0] == 1951 and years[-1] >= 2024
+    assert years == list(range(1951, years[-1] + 1))
 
 
 def test_full_m3_anomalies_plausible(full_m3):

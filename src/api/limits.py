@@ -12,7 +12,9 @@ LON_MIN, LON_MAX = 66.0, 100.0      # the data covers 68.5 to 96.5 E
 YEAR_MIN, YEAR_MAX = 1951, 2100     # data starts 1951; 2100 is the limit for what-if scenarios
 CO2_PPM_MIN, CO2_PPM_MAX = 250.0, 1000.0   # below pre-industrial (280) to far above today, for scenarios
 NINO_MIN, NINO_MAX = -4.0, 4.0      # observed Nino 3.4 anomalies in the data span -2.1 to +2.8
-TRAINED_CO2_PPM_MAX = 424.61        # highest CO2 the model was trained on (year 2024)
+TRAINED_CO2_PPM_MAX = 424.61        # highest CO2 in the 1951-2024 training data. Used only for model
+                                    # versions trained before the limit was stored on the model itself
+                                    # (M3Model.trained_co2_ppm_max_); newer versions bring their own.
 
 # ---- Model 2: CO2 growth
 EMISSIONS_GTC_MIN, EMISSIONS_GTC_MAX = 0.0, 30.0   # zero emissions up to a generous upper bound

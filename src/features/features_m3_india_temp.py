@@ -31,7 +31,11 @@ Rules:
 - CO2 is one value per year (ice core up to 1958, Mauna Loa from 1959), used for
   all 12 months of that year; CO2 changes slowly, and scenarios are yearly.
 - Nino features use only months BEFORE the current month.
-- Years end at 2024 because OWID World cumulative CO2 ends in 2024; all versions
+- Years end at END (below). A year can be included only when ALL FOUR sources reach it:
+  IMD temperature, NOAA yearly CO2, the Nino 3.4 index and OWID World cumulative CO2.
+  Until November 2026 OWID ended in 2024, so END was 2024; its 2026 release (Global
+  Carbon Budget 2026) reaches 2025, so END is 2025. The script stops with an error if
+  a source does not reach END, so a year is never included half-filled. All versions
   use the same rows so the A/B/C comparison is fair. Cumulative CO2 is fossil
   plus industry only (land use is not included in OWID's cumulative_co2).
 """
@@ -48,7 +52,7 @@ NINO = Path("data/raw/detrend.nino34.ascii.txt")
 OWID = Path("data/raw/emissions/owid-co2-data.csv")
 OUT = Path("data/model_ready/m3_india_temp.csv")
 
-START, END = 1951, 2024
+START, END = 1951, 2025        # END: the last year every source reaches (see Rules)
 SPLICE_YEAR = 1958          # ice core up to and including this year
 TRAIN_END = 2010
 MAX_MISSING_PCT = 30.0

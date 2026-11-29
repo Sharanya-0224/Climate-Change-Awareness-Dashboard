@@ -45,13 +45,16 @@ def predict_india_temperature(model, lat, lon, year, month, co2_ppm, **optional)
         raise ValueError("this model version needs cum_emissions_gtco2")
     X = india_temperature_inputs(lat, lon, year, month, co2_ppm, **optional)
     anomaly = float(model.predict(X)[0])
-    beyond = co2_ppm > L.TRAINED_CO2_PPM_MAX
+    # the limit belongs to the model version: newer versions carry their own; the first
+    # registered versions (trained to 2024) do not, so the constant is used for them
+    trained_max = getattr(model, "trained_co2_ppm_max_", L.TRAINED_CO2_PPM_MAX)
+    beyond = co2_ppm > trained_max
     return {"anomaly_degc": round(anomaly, 3),
             "grid_square": X["cell_id"].iloc[0],
             "co2_forcing_wm2": round(float(X["co2_forcing"].iloc[0]), 4),
             "beyond_training_range": bool(beyond),
             "note": ("CO2 is above anything in the training data (max "
-                     f"{L.TRAINED_CO2_PPM_MAX} ppm): treat this as a what-if, not a forecast."
+                     f"{trained_max} ppm): treat this as a what-if, not a forecast."
                      if beyond else
                      "Anomaly = degrees warmer (+) or cooler (-) than this square's 1961-1990 normal "
                      "for that month. Single months also swing about +/-1 degC with weather.")}

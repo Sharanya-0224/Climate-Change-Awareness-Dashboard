@@ -82,7 +82,14 @@ DATA = Path("data/model_ready/m3_india_temp.csv")
 REPORT_DIR = Path("reports/models/m3")
 EXPERIMENT = "m3_india_temperature"
 EXAMS = [(1990, 2002), (2000, 2012), (2010, 2024)]   # (last training year, last test year)
+# The FINAL exam always tests up to the last year in the data: main() replaces its 2024 with
+# that year, so when a new year of data arrives the exam covers it too (2011-2025, ...).
+# The training cut-offs never move, so results stay comparable from one retraining to the next.
 FINAL_CUTOFF = EXAMS[-1][0]
+
+
+def final_test_years():
+    return f"{FINAL_CUTOFF + 1}-{EXAMS[-1][1]}"
 REFERENCE = "linear_co2"
 CHALLENGER_MARGIN = 5.0
 N_REGION_FOLDS = 5
@@ -311,7 +318,8 @@ def make_comparison(df, results, ctx, champion, reason, out):
         ax.set_title(label, fontsize=11)
         ax.set_xlabel("longitude"); ax.set_aspect("equal")
     axes[0].set_ylabel("latitude")
-    fig.colorbar(sc, ax=axes, shrink=0.7, label="warming 1951-2024 (degC per decade)")
+    fig.colorbar(sc, ax=axes, shrink=0.7,
+                 label=f"warming {int(df['year'].min())}-{int(df['year'].max())} (degC per decade)")
     fig.suptitle("3. Where India warms fastest: data vs models (models trained on 1951-2010)")
     fig.savefig(out / "03_warming_map.png", dpi=120); plt.close(fig)
 
@@ -323,7 +331,7 @@ def make_comparison(df, results, ctx, champion, reason, out):
     reg.to_csv(out / "region_holdout.csv")
     ax = reg.plot.bar(figsize=(10, 4.5))
     ax.axhline(0, color="k", lw=1)
-    ax.set_ylabel("skill vs zero (%), 2011-2024")
+    ax.set_ylabel(f"skill vs zero (%), {final_test_years()}")
     ax.set_title("4. Does the model work in regions it never saw?")
     plt.xticks(rotation=30, ha="right"); plt.tight_layout()
     plt.savefig(out / "04_region_holdout.png", dpi=120); plt.close()
@@ -336,7 +344,11 @@ def make_comparison(df, results, ctx, champion, reason, out):
         "rule": f"challenger needs average skill > reference + {CHALLENGER_MARGIN:.0f} points and "
                 f"wins at least 2 of 3 exams; eligible: {ELIGIBLE}",
         "average_skill_vs_zero": {m: float(res[res.model == m]["skill_vs_zero_pct"].mean()) for m in names},
+        "final_exam_test_years": final_test_years(),
+        "data_years": f"{int(df['year'].min())}-{int(df['year'].max())}",
         "human_cause_check": {
+            # these two names are kept from the first version so the results notebook still reads
+            # them; the years they really cover are "final_exam_test_years" and "data_years" above
             "test_2011_2024_trend_per_decade": {
                 "actual": float(final.loc[REFERENCE, "trend_actual_per_decade"]),
                 **{m: float(final.loc[m, "trend_predicted_per_decade"])
@@ -369,6 +381,8 @@ def main():
     print(f"MLflow: {mlflow.get_tracking_uri()} | experiment {EXPERIMENT} | session {session}")
     print(f"Data: {len(df):,} rows, {df['cell_id'].nunique()} squares, "
           f"{df['year'].min()}-{df['year'].max()}\n")
+    EXAMS[-1] = (FINAL_CUTOFF, int(df["year"].max()))     # the final exam tests up to the newest year
+    print(f"Exams (train up to, test up to): {EXAMS}\n")
 
     ctx = {"splits": {}, "trend_pred": {}, "region": {}, "all_pred": {}, "final_models": {},
            "fold_of_cell": region_fold_of_cell(df)}
@@ -404,7 +418,7 @@ def main():
 
     hc = summary["human_cause_check"]["test_2011_2024_trend_per_decade"]
     print(f"\nChampion: {champion}\n{reason.replace('; ', chr(10))}")
-    print("\nHuman-cause check, warming trend 2011-2024 (degC per decade):")
+    print(f"\nHuman-cause check, warming trend {final_test_years()} (degC per decade):")
     for k, v in hc.items():
         print(f"  {k:24s} {v:+.3f}")
     print(f"\nGraphs, comparison.csv and summary.json: {REPORT_DIR}/ (also in the session run)")

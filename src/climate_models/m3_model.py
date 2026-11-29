@@ -96,6 +96,12 @@ class M3Model(BaseEstimator, RegressorMixin):
 
     def fit(self, X, y):
         y = np.asarray(y, float)
+        # The highest CO2 this model has seen, in ppm (forcing = 5.35 * ln(ppm / 280), turned
+        # back). The API flags any request above it as a what-if. Stored ON the model, so the
+        # limit always belongs to the version being served and moves when a retrained
+        # version is promoted, with nothing to update by hand.
+        if "co2_forcing" in X:
+            self.trained_co2_ppm_max_ = round(float(280.0 * np.exp(np.max(X["co2_forcing"]) / 5.35)), 2)
         if self.kind == "zero":
             return self
         if self.kind == "own_trend":
