@@ -1,4 +1,4 @@
-# What the scheduled drift check needs (.github/workflows/monitor.yml).
+# What the scheduled monitoring job needs (.github/workflows/monitor.yml).
 # Kept apart from requirements-api.txt: Evidently and DVC are not in the API image.
 # Versions are the ones in requirements-312.lock.txt.
 numpy==2.0.2
@@ -8,3 +8,5 @@ scikit-learn==1.6.1
 pyarrow==20.0.0
 evidently==0.7.23
 dvc==3.67.1
+PyYAML==6.0.3
+mlflow==3.1.4        # to ask the registry which data the champion was trained on

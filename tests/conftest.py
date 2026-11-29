@@ -47,3 +47,13 @@ def _tests_never_use_real_monitoring_services(monkeypatch):
     test; tests that need them set their own (pointing at a fake server)."""
     for name in ("LOKI_URL", "LOKI_USER", "LOKI_TOKEN", "LOKI_READ_TOKEN", "METRICS_TOKEN", "APP_ENV"):
         monkeypatch.delenv(name, raising=False)
+
+    # the retraining loop asks the MLflow registry which data the champion was trained on.
+    # Tests must not reach the real registry: any test that needs an answer passes its own.
+    def _no_registry():
+        raise RuntimeError("tests do not use the real MLflow registry")
+    try:
+        from monitoring import data_check
+        monkeypatch.setattr(data_check, "_client", _no_registry)
+    except ImportError:
+        pass

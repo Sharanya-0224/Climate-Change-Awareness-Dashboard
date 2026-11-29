@@ -1,7 +1,7 @@
 name: Weekly monitoring
 
-# Step 1 of the retraining loop: check the deployed API for data drift, without
-# anybody starting it. Runs every Monday and can be started by hand (Actions tab ->
+# Steps 1-3 of the retraining loop: check the deployed API for data drift, check
+# whether new data has arrived, and decide what follows, without anybody starting it. Runs every Monday and can be started by hand (Actions tab ->
 # Weekly monitoring -> Run workflow).
 #
 # It reads the last 1,000 predictions per model that the API on Render sent to
@@ -88,6 +88,25 @@ jobs:
           if [ "$IN_PUBLISH" = "false" ]; then PUBLISH=""; fi
           python src/monitoring/weekly_monitor.py --models "$IN_MODELS" --hours "$IN_HOURS" \
             --out-dir monitor_out $PUBLISH
+
+      # Step 2 and 3 of the loop: has new data arrived since each champion was trained, and what
+      # follows from drift + new data (the decision table in retrain_trigger.py).
+      # --dry-run: for now the job only RECORDS the decision; the retrain itself is wired in later.
+      - name: "Decide per model: retrain, alert only, or nothing"
+        if: always()
+        env:
+          MLFLOW_TRACKING_URI: ${{ secrets.MLFLOW_TRACKING_URI }}
+          MLFLOW_TRACKING_USERNAME: ${{ secrets.MLFLOW_TRACKING_USERNAME }}
+          MLFLOW_TRACKING_PASSWORD: ${{ secrets.MLFLOW_TRACKING_PASSWORD }}
+          IN_PUBLISH: ${{ github.event.inputs.publish }}
+        run: |
+          PUBLISH="--publish"
+          if [ "$IN_PUBLISH" = "false" ]; then PUBLISH=""; fi
+          python src/monitoring/retrain_trigger.py --model all --dry-run --out-dir monitor_out $PUBLISH
+          echo "### Decisions" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          cat monitor_out/retraining_log.csv >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
 
       - name: Keep the reports (Evidently pages and the summary)
         if: always()
