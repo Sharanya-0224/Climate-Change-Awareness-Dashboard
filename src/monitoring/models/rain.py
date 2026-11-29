@@ -22,6 +22,7 @@ import pandas as pd
 
 KEY = "rain"
 MAX_REFERENCE_ROWS = 5000
+MIN_ROWS = 1000
 MAX_SNAP_DEG = 0.25
 SEED = 42
 

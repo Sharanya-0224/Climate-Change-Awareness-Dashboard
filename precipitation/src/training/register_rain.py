@@ -35,6 +35,7 @@ from training import package_model
 from quality import rain_gates
 
 ALIAS = config.CHAMPION_ALIAS
+CHALLENGER_ALIAS = "challenger"
 
 PACKAGE_FILES = {
     "model.txt",
@@ -426,6 +427,7 @@ def register_candidate(
     metadata_path,
     package_dir,
     mode,
+    champion_version=None,
 ):
     """Register a candidate and promote it after all checks succeed."""
 
@@ -550,6 +552,7 @@ def register_candidate(
             "promotion_mode": mode,
             "evaluation_status": metadata["evaluation_status"],
             "git_commit": metadata["git_commit"],
+            "champion_model": "lightgbm",
         }
 
         if mode == "pending":
@@ -561,11 +564,13 @@ def register_candidate(
         else:
             version_tags.update({
                 "gates_passed": f"{blocking_passed}/{blocking_total}",
-                "promotion_status": "champion",
+                "promotion_status": "pending_approval",
             })
 
         if comparison is not None:
             comparison_metrics = comparison["comparison"]
+            cand_metrics = comparison.get("candidate") or {}
+            cand_skill = cand_metrics.get("mse_skill", cand_metrics.get("skill"))
 
             version_tags.update({
                 "candidate_champion_skill_difference": str(
@@ -577,7 +582,20 @@ def register_candidate(
                 "comparison_ci_upper_95": str(
                     comparison_metrics["upper_95"]
                 ),
+                "comparison_note": (
+                    f"diff={comparison_metrics['diff_points']:.4f}, "
+                    f"95% CI=[{comparison_metrics['lower_95']:.4f}, "
+                    f"{comparison_metrics['upper_95']:.4f}]"
+                ),
             })
+
+            if champion_version is not None:
+                version_tags["compared_with_version"] = str(
+                    champion_version.version
+                )
+
+            if cand_skill is not None and math.isfinite(float(cand_skill)):
+                version_tags["final_exam_skill_pct"] = f"{float(cand_skill) * 100:.2f}"
 
         for key, value in version_tags.items():
             client.set_model_version_tag(
@@ -597,17 +615,17 @@ def register_candidate(
             ),
         )
 
-        # Promote only after registration and version metadata succeed.
+        # set challenger alias only; champion is moved by the shared approval workflow
         if mode != "pending":
             client.set_registered_model_alias(
                 registered_name,
-                ALIAS,
+                CHALLENGER_ALIAS,
                 version,
             )
         else:
             print(
                 "\nPending candidate registered. "
-                "Champion alias has not been changed."
+                "Champion and challenger aliases have not been changed."
             )
 
         # update local candidate metadata after registration
@@ -619,8 +637,8 @@ def register_candidate(
             metadata["promotion_status"] = "pending_evaluation"
             metadata["evaluation_status"] = "awaiting_independent_evaluation"
         else:
-            metadata["registered_alias"] = ALIAS
-            metadata["promotion_status"] = "champion"
+            metadata["registered_alias"] = CHALLENGER_ALIAS
+            metadata["promotion_status"] = "pending_approval"
 
         with open(metadata_path, "w") as f:
             json.dump(metadata, f, indent=2)
@@ -636,7 +654,8 @@ def register_candidate(
             print("Promotion status: pending independent evaluation")
             print("Champion alias unchanged:", ALIAS)
         else:
-            print("Champion alias:", ALIAS)
+            print("Challenger alias set:", CHALLENGER_ALIAS)
+            print("Promotion status: pending_approval (champion unchanged)")
 
         print("Candidate metadata updated:", metadata_path)
         print("Serving package uploaded:", "rain_package/")
@@ -716,6 +735,7 @@ def main():
                 metadata_path,
                 package_dir,
                 args.mode,
+                champion_version=champion_version,
             )
 
     else:
