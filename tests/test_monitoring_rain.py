@@ -236,3 +236,12 @@ def test_rain_metrics_appear_on_metrics_endpoint(rain_client, monkeypatch):
     assert r.status_code == 200
     assert 'api_requests_total{endpoint="/rain/forecast",model="rain",status="200"}' in r.text
     assert 'model_prediction_mean{model="rain"}' in r.text
+
+def test_scenario_table_has_monitored_and_prepare_current_columns(rain_ref_env):
+    df1 = rain.scenario_table("normal", 25, seed=9)
+    df2 = rain.scenario_table("normal", 25, seed=9)
+    assert df1.equals(df2)
+    assert list(df1.columns) == rain.MONITORED_COLUMNS + ["lat", "lon", "month"]
+    prepared = rain.prepare_current(df1)
+    assert set(rain.GROUP_COLUMNS).issubset(prepared.columns)
+    assert not prepared[rain.MONITORED_COLUMNS + rain.GROUP_COLUMNS].isna().any().any()    

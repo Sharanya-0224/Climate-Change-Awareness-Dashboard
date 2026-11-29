@@ -288,6 +288,12 @@ def scenario_requests(scenario: str, n: int, seed=None):
         requests.append(("POST", "/rain/predict", body))
     return requests
 
+def scenario_table(scenario: str, n: int, seed=None) -> pd.DataFrame:
+    """Return one simulated batch with MONITORED_COLUMNS + lat/lon/month for B7 (threshold_table.py)."""
+    reqs = scenario_requests(scenario, n, seed=seed)
+    cols = MONITORED_COLUMNS + ["lat", "lon", "month"]
+    return pd.DataFrame([body for _, _, body in reqs])[cols]
+
 
 # Runs data build -> candidate refit -> quality gates -> serving package validation.
 # Does not auto-register or move the champion alias.
