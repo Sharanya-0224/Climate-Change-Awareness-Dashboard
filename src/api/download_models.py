@@ -108,6 +108,26 @@ def fetch_rain_package(client, out):
             "gates": tags.get(RAIN_GATES_TAG), "git_commit": tags.get("git_commit")}, None
 
 
+def quality_from_run(client, run_id):
+    """What the registration run recorded about this version: how many quality gates
+    passed, the final exam's skill against the baseline, which model type won and the
+    years it was trained on. For the dashboard only: if it cannot be read, the download
+    still succeeds and the dashboard shows no quality numbers for that model."""
+    try:
+        run = client.get_run(run_id)
+        metrics, params = dict(run.data.metrics), dict(run.data.params)
+    except Exception as e:
+        print(f"note: could not read the quality numbers of run {run_id} ({e.__class__.__name__})")
+        return {}
+    gates = {k[len("gate_"):]: bool(v) for k, v in metrics.items() if k.startswith("gate_")}
+    quality = {"gates_passed": sum(gates.values()), "gates_total": len(gates),
+               "champion": params.get("champion"), "years": params.get("years")}
+    for name in ("final_exam_skill_pct", "final_exam_mae"):
+        if name in metrics:
+            quality[name] = float(metrics[name])
+    return quality
+
+
 def main():
     out = Path(os.getenv("MODEL_DIR", "model_store"))
     out.mkdir(parents=True, exist_ok=True)
@@ -133,6 +153,8 @@ def main():
         problems.append(rain_problem)
     else:
         versions[RAIN_NAME] = rain_info
+    for entry in versions.values():       # exam results and gate counts, for the dashboard
+        entry["quality"] = quality_from_run(client, entry["run_id"])
     (out / "versions.json").write_text(json.dumps(versions, indent=2))
     print(f"wrote {out / 'versions.json'}")
     if problems:

@@ -216,3 +216,39 @@ def test_token_check_without_the_api():
         os.environ.pop("METRICS_TOKEN", None)
         if old is not None:
             os.environ["METRICS_TOKEN"] = old
+
+
+# ---------------------------------------------------------------- pipeline numbers on /metrics
+def test_metrics_show_model_quality_from_the_registry(tmp_path, monkeypatch):
+    pytest.importorskip("prometheus_client")
+    from monitoring import metrics
+    monkeypatch.setenv("MODEL_DIR", str(tmp_path))
+    (tmp_path / "versions.json").write_text(json.dumps({
+        "m3_india_temperature": {"version": "2", "quality": {
+            "gates_passed": 7, "gates_total": 7, "final_exam_skill_pct": 12.5,
+            "champion": "linear_co2", "years": "1951-2024"}},
+        "rain_v2_3month_lgbm": {"version": "2", "quality": {}}}))          # nothing recorded: no numbers
+    text = metrics.metrics_response()[0].decode()
+    assert 'model_gates_passed{model="m3"} 7.0' in text and 'model_gates_total{model="m3"} 7.0' in text
+    assert 'model_exam_skill_pct{model="m3"} 12.5' in text
+    assert 'model_training_info{champion="linear_co2",model="m3",years="1951-2024"} 1.0' in text
+    assert 'model_gates_passed{model="rain"}' not in text
+
+
+def test_metrics_show_retraining_decisions_and_rows_checked(tmp_path, monkeypatch):
+    pytest.importorskip("prometheus_client")
+    from monitoring import metrics
+    monkeypatch.setenv("DRIFT_REPORT_DIR", str(tmp_path))
+    (tmp_path / "m3").mkdir()
+    (tmp_path / "m3" / "drift_latest.json").write_text(json.dumps(
+        {"drift_share": 0.625, "drift_detected": True, "checked_at_unix": 1.0, "rows_current": 1000}))
+    (tmp_path / "retraining_log.csv").write_text(
+        "ts,model,retraining_needed,action\n"
+        "t1,m3,1,retrained\n"
+        "t2,m3,0,no_action\n"
+        "t3,m3,1,dry_run\n")
+    text = metrics.metrics_response()[0].decode()
+    assert 'drift_rows_checked{model="m3"} 1000.0' in text
+    assert 'retraining_needed{model="m3"} 1.0' in text                 # the last decision
+    assert 'retrain_last_action{model="m3"} 1.0' in text               # 1 = dry run
+    assert 'retrain_runs_total{model="m3"} 1.0' in text                # one real retrain so far

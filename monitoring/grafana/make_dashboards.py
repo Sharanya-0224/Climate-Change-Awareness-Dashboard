@@ -8,12 +8,18 @@ Builds both Grafana dashboards from one description, so they always match:
   laptop : monitoring/grafana/dashboards/climate_mlops.json      (loaded by docker compose)
   cloud  : monitoring/grafana/cloud/climate_mlops_cloud.json     (import it in Grafana Cloud)
 
-Layout: five sections, each under a heading that says what it answers.
-  1. At a glance: six single-number tiles (loaded, traffic, errors, speed, memory, drift)
-  2. Which models are live and how busy: the models table, traffic, results, answer time
+Layout: six sections, each under a heading that says what it answers.
+  1. At a glance: eight single-number tiles (up, loaded, traffic, errors, speed, memory,
+     drifted models, models to retrain)
+  2. The models in production: one table with version, model type, training years, quality
+     gates and exam skill from the registry, plus live traffic; then traffic graphs
   3. What the models are predicting: one graph per model (average of its last 100 answers)
-  4. Has the input data drifted: share, verdict, last check, history, score per input
-  5. Unusual requests; on the cloud also traffic by scenario and the live record feed
+  4. Has the input data drifted: share, verdict, predictions checked, last check, history,
+     score per input
+  5. Retraining: is it needed, what the trigger did last, new versions it produced
+  6. Cloud only: predictions by scenario and the live record feed
+A model filter and links to the registry, CI and the API sit at the top; vertical marks on
+the graphs show API restarts (deploys) and drift checks.
 Titles are kept short enough to be read in full (checked when the files are built).
 
 Where the numbers come from:
@@ -144,127 +150,180 @@ def row(b, title, y):
     return p
 
 
+REPO = "https://github.com/Sharanya-0224/Climate-Change-Awareness-Dashboard"
+LINKS = [("API docs (live)", "https://climate-awareness-api.onrender.com/docs"),
+         ("CI/CD runs", REPO + "/actions"),
+         ("MLflow registry", "https://dagshub.com/Sharanya-0224/Climate-Change-Awareness-Dashboard.mlflow/#/models"),
+         ("Docker images", "https://hub.docker.com/r/sara23chhabra/climate-api/tags"),
+         ("Code", REPO + "/tree/india-climate")]
+M = 'model=~"$model"'           # the model filter at the top of the page
+
+
 def build(cloud):
     b = Board()
     window = "[$window]"
-    drift_stream = '{app="climate-api", kind="drift", env="render"}'
-    column_stream = '{app="climate-api", kind="drift_column", env="render"}'
+    drift_stream = '{app="climate-api", kind="drift", env="render", ' + M + "}"
+    column_stream = '{app="climate-api", kind="drift_column", env="render", ' + M + "}"
+    retrain_stream = '{app="climate-api", kind="retrain", env="render", ' + M + "}"
 
-    def latest(field):          # cloud: a field of each model's newest drift result
-        return (f'last_over_time({drift_stream} | json {field}="{field}" | unwrap {field} '
+    def latest(field, stream=drift_stream):     # cloud: a field of each model's newest record
+        return (f'last_over_time({stream} | json {field}="{field}" | unwrap {field} '
                 f'[{LOOKBACK}]) by (model)')
 
-    def drift(field, prom_expr, legend="{{model}}"):
+    def drift(field, metric, legend="{{model}}"):
         """The same drift number from Loki (cloud) or from /metrics (laptop)."""
-        return loki(latest(field), legend) if cloud else prom(prom_expr, legend)
+        return loki(latest(field), legend) if cloud else prom(f"{metric}{{{M}}}", legend)
+
+    def retrain(field, metric):
+        return (loki(latest(field, retrain_stream), "{{model}}") if cloud
+                else prom(f"{metric}{{{M}}}", "{{model}}"))
+
+    yes_no = [{"type": "value", "options": {"0": {"text": "no", "color": "green"},
+                                            "1": {"text": "YES", "color": "red"}}}]
 
     # ============================================================ 1. at a glance
-    row(b, "1 · At a glance: is the service healthy?", 0)
-    tile(b, "Models loaded", 0, prom("count(model_info)"), w=4, y=1, h=4,
+    row(b, "1 · At a glance: is everything healthy?", 0)
+    tile(b, "API status", 0, prom("clamp_max(count(model_info) or vector(0), 1)"), w=6, y=1, h=4,
+         steps=[{"color": "red", "value": None}, {"color": "green", "value": 1}],
+         mappings=[{"type": "value", "options": {"0": {"text": "DOWN", "color": "red"},
+                                                 "1": {"text": "UP", "color": "green"}}}],
+         description="UP when the monitoring system is receiving numbers from the API.")
+    tile(b, "Models loaded", 6, prom("count(model_info)"), w=6, y=1, h=4,
          description="How many models the API has loaded. 4 means all of them.",
          steps=[{"color": "red", "value": None}, {"color": "green", "value": 4}])
-    tile(b, "Requests (1h)", 4,
-         prom('sum(increase(api_requests_total{model!="none"}[1h])) or vector(0)'), w=4, y=1, h=4,
-         decimals=0, description="Prediction requests to all models in the last hour.")
-    tile(b, "Errors (1h)", 8,
+    tile(b, "Requests (last hour)", 12,
+         prom('sum(increase(api_requests_total{model!="none"}[1h])) or vector(0)'), w=6, y=1, h=4,
+         decimals=0, description="Prediction requests to all models in the last hour (an estimate "
+                                 "between readings; the prediction records are exact).")
+    tile(b, "Errors (last hour)", 18,
          prom('(sum(increase(api_requests_total{status=~"4..|5.."}[1h])) or vector(0)) '
-              '/ clamp_min(sum(increase(api_requests_total[1h])), 1)'), w=4, y=1, h=4,
+              '/ clamp_min(sum(increase(api_requests_total[1h])), 1)'), w=6, y=1, h=4,
          unit="percentunit", decimals=1,
          steps=[{"color": "green", "value": None}, {"color": "orange", "value": 0.02},
                 {"color": "red", "value": 0.10}],
          description="Share of requests in the last hour answered with an error (4xx or 5xx).")
-    tile(b, "Answer time", 12,
+    tile(b, "Answer time", 0,
          prom(f"histogram_quantile(0.95, sum by (le) (rate(api_request_latency_seconds_bucket{window})))"),
-         w=4, y=1, h=4, unit="s", decimals=0,
+         w=6, y=5, h=4, unit="s", decimals=0,
          steps=[{"color": "green", "value": None}, {"color": "orange", "value": 0.25},
                 {"color": "red", "value": 1}],
          description="95% of answers were faster than this (estimated from time buckets).")
-    tile(b, "Memory used", 16, prom("max(process_resident_memory_bytes)"), w=4, y=1, h=4, unit="bytes",
+    tile(b, "Memory used", 6, prom("max(process_resident_memory_bytes)"), w=6, y=5, h=4, unit="bytes",
          decimals=0, steps=[{"color": "green", "value": None}, {"color": "orange", "value": 0.8 * RENDER_MEMORY},
                             {"color": "red", "value": 0.93 * RENDER_MEMORY}],
          description="Memory the API uses. Render's free plan allows 512 MB; orange from 80% of that.")
     drifting = (loki(f"sum({latest('drift_detected_num')})", "models") if cloud
                 else prom("sum(drift_detected) or vector(0)"))
-    tile(b, "Drifted models", 20, drifting, w=4, y=1, h=4, decimals=0, steps=GREEN_RED(1),
+    tile(b, "Drifted models", 12, drifting, w=6, y=5, h=4, decimals=0, steps=GREEN_RED(1),
          description="How many models' latest drift check said DRIFT. 0 is good.")
+    needing = (loki(f"sum({latest('retraining_needed', retrain_stream)})", "models") if cloud
+               else prom("sum(retraining_needed) or vector(0)"))
+    tile(b, "Models to retrain", 18, needing, w=6, y=5, h=4, decimals=0, steps=GREEN_RED(1),
+         description="How many models the retraining trigger last said should be retrained.")
 
-    # ============================================================ 2. models and traffic
-    row(b, "2 · Which models are live, and how busy are they?", 5)
-    p = b.add("table", "Models being served", 0, 6, 10, 8, [
-        prom("max by (model, version) (model_info)", instant=True, table=True, ref="A"),
-        prom('sum by (model) (increase(api_requests_total{model!="none"}[1h]))', instant=True, table=True, ref="B"),
-        prom("max by (model) (model_prediction_mean)", instant=True, table=True, ref="C"),
-        prom("sum by (model) (increase(model_out_of_range_total[1h]))", instant=True, table=True, ref="D")],
-        "One row per model. Version = the registered version the API is answering with (it changes "
-        "when a new champion is deployed or rolled back). Flagged = answers outside the trained or "
-        "tested range.")
+    # ============================================================ 2. the models
+    row(b, "2 · The models in production: version, offline quality and traffic", 9)
+    p = b.add("table", "Models being served", 0, 10, 24, 7, [
+        prom(f"max by (model, version) (model_info{{{M}}})", instant=True, table=True, ref="A"),
+        prom(f"max by (model, champion, years) (model_training_info{{{M}}})", instant=True, table=True, ref="B"),
+        prom(f"max by (model) (model_gates_passed{{{M}}})", instant=True, table=True, ref="C"),
+        prom(f"max by (model) (model_gates_total{{{M}}})", instant=True, table=True, ref="D"),
+        prom(f"max by (model) (model_exam_skill_pct{{{M}}})", instant=True, table=True, ref="E"),
+        prom(f'sum by (model) (increase(api_requests_total{{model!="none", {M}}}[1h]))', instant=True, table=True, ref="F"),
+        prom(f"max by (model) (model_prediction_mean{{{M}}})", instant=True, table=True, ref="G"),
+        prom(f"sum by (model) (increase(model_out_of_range_total{{{M}}}[1h]))", instant=True, table=True, ref="H")],
+        "One row per model. Version, model type, training years, gates and exam skill come from the "
+        "MLflow registry (the version carrying the 'champion' alias): a model is served only if every "
+        "quality gate passed. Exam skill = how much better than the simple baseline on the final, "
+        "unseen exam. The last three columns are live traffic.")
     p["transformations"] = [
         {"id": "merge", "options": {}},
         {"id": "organize", "options": {
-            "excludeByName": {"Time": True, "Value #A": True},
-            "indexByName": {"model": 0, "version": 1, "Value #B": 2, "Value #C": 3, "Value #D": 4},
-            "renameByName": {"model": "Model", "version": "Version", "Value #B": "Requests (1h)",
-                             "Value #C": "Average prediction", "Value #D": "Flagged (1h)"}}}]
-    p["fieldConfig"]["defaults"] = {"custom": {"align": "left"}, "decimals": 0, "noValue": "0"}
+            "excludeByName": {"Time": True, "Value #A": True, "Value #B": True},
+            "indexByName": {"model": 0, "version": 1, "champion": 2, "years": 3, "Value #C": 4,
+                            "Value #D": 5, "Value #E": 6, "Value #F": 7, "Value #G": 8, "Value #H": 9},
+            "renameByName": {"model": "Model", "version": "Version", "champion": "Model type",
+                             "years": "Trained on", "Value #C": "Gates passed", "Value #D": "of",
+                             "Value #E": "Exam skill %", "Value #F": "Requests (1h)",
+                             "Value #G": "Avg prediction", "Value #H": "Flagged (1h)"}}}]
+    p["fieldConfig"]["defaults"] = {"custom": {"align": "left"}, "decimals": 0, "noValue": "–"}
     p["fieldConfig"]["overrides"] = [
-        {"matcher": {"id": "byName", "options": "Average prediction"},
-         "properties": [{"id": "decimals", "value": 2}, {"id": "noValue", "value": "no requests yet"}]},
-        {"matcher": {"id": "byName", "options": "Flagged (1h)"},
-         "properties": [{"id": "custom.cellOptions", "value": {"type": "color-text"}},
-                        {"id": "thresholds", "value": {"mode": "absolute", "steps": [
-                            {"color": "text", "value": None}, {"color": "orange", "value": 1}]}}]},
-        {"matcher": {"id": "byName", "options": "Version"},
-         "properties": [{"id": "custom.cellOptions", "value": {"type": "color-text"}},
-                        {"id": "color", "value": {"mode": "fixed", "fixedColor": "blue"}}]}]
+        {"matcher": {"id": "byName", "options": name}, "properties": props} for name, props in [
+            ("Avg prediction", [{"id": "decimals", "value": 2}]),
+            ("Exam skill %", [{"id": "decimals", "value": 1},
+                              {"id": "custom.cellOptions", "value": {"type": "color-text"}},
+                              {"id": "thresholds", "value": {"mode": "absolute", "steps": [
+                                  {"color": "red", "value": None}, {"color": "green", "value": 0.0001}]}}]),
+            ("Requests (1h)", [{"id": "noValue", "value": "0"}]),
+            ("Flagged (1h)", [{"id": "noValue", "value": "0"},
+                              {"id": "custom.cellOptions", "value": {"type": "color-text"}},
+                              {"id": "thresholds", "value": {"mode": "absolute", "steps": [
+                                  {"color": "text", "value": None}, {"color": "orange", "value": 1}]}}]),
+            ("Version", [{"id": "custom.cellOptions", "value": {"type": "color-text"}},
+                         {"id": "color", "value": {"mode": "fixed", "fixedColor": "blue"}}])]]
     p["options"] = {"showHeader": True, "cellHeight": "md"}
-    graph(b, "Requests per minute, by model", 10, 6, 14, 8,
-          [prom(f'sum by (model) (rate(api_requests_total{{model!="none"}}{window})) * 60', "{{model}}")],
-          unit="reqpm", description="How many prediction requests each model receives.")
 
-    p = graph(b, "Answers per minute, by result", 0, 14, 12, 8,
-              [prom(f"sum by (status) (rate(api_requests_total{window})) * 60", "{{status}}")],
-              unit="reqpm", by_model=False, stacked=True,
-              description="Green (200) = answered. Orange (4xx) = the request was refused, for example "
-                          "422 for invalid inputs. Red (5xx) = the API failed.")
+    graph(b, "Requests per minute, by model", 0, 17, 12, 8,
+          [prom(f'sum by (model) (rate(api_requests_total{{model!="none", {M}}}{window})) * 60', "{{model}}")],
+          unit="reqpm", description="How many prediction requests each model receives.")
+    p = graph(b, "Answers per minute, by result", 12, 17, 12, 8,
+              [prom(f'sum(rate(api_requests_total{{status=~"2.."}}{window})) * 60', "answered (2xx)", ref="A"),
+               prom(f'sum(rate(api_requests_total{{status=~"4.."}}{window})) * 60', "refused (4xx)", ref="B"),
+               prom(f'sum(rate(api_requests_total{{status=~"5.."}}{window})) * 60', "failed (5xx)", ref="C")],
+              unit="reqpm", by_model=False,
+              description="Answered = the API gave a prediction. Refused = the request was not valid, "
+                          "for example 422 for inputs outside the limits. Failed = the API itself broke.")
     p["fieldConfig"]["overrides"] = [
-        {"matcher": {"id": "byRegexp", "options": pattern},
+        {"matcher": {"id": "byName", "options": name},
          "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": color}}]}
-        for pattern, color in [("/^2/", "green"), ("/^3/", "blue"), ("/^4/", "orange"), ("/^5/", "red")]]
-    graph(b, "Answer time (95% of answers are faster)", 12, 14, 12, 8,
+        for name, color in [("answered (2xx)", "green"), ("refused (4xx)", "orange"), ("failed (5xx)", "red")]]
+    graph(b, "Answer time (95% of answers are faster)", 0, 25, 12, 8,
           [prom(f'histogram_quantile(0.95, sum by (le, model) '
-                f'(rate(api_request_latency_seconds_bucket{{model!="none"}}{window})))', "{{model}}")],
+                f'(rate(api_request_latency_seconds_bucket{{model!="none", {M}}}{window})))', "{{model}}")],
           unit="s", description="Estimated from time buckets, per model.")
+    graph(b, "Flagged what-if answers per minute", 12, 25, 12, 8,
+          [prom(f"sum by (model, flag) (rate(model_out_of_range_total{{{M}}}{window})) * 60", "{{model}} · {{flag}}")],
+          unit="reqpm", by_model=False,
+          description="Answers outside the trained or tested range, for example Model 3 asked about CO2 "
+                      "above the highest training year (2024). The API still answers, but marks the "
+                      "answer as a what-if.")
 
     # ============================================================ 3. predictions
-    row(b, "3 · What are the models predicting? (average of each model's last 100 answers)", 22)
+    row(b, "3 · What are the models predicting? (average of each model's last 100 answers)", 33)
     for i, (key, label) in enumerate([("m1", "Model 1 · country emissions (Mt CO2)"),
                                       ("m2", "Model 2 · yearly CO2 growth (ppm per year)"),
                                       ("m3", "Model 3 · India temperature anomaly (°C)"),
                                       ("rain", "Rain model · predicted value (as logged)")]):
-        graph(b, label, 12 * (i % 2), 23 + 6 * (i // 2), 12, 6,
-              [prom(f'model_prediction_mean{{model="{key}"}}', key)], decimals=2,
+        graph(b, label, 12 * (i % 2), 34 + 6 * (i // 2), 12, 6,
+              [prom(f'model_prediction_mean{{model="{key}"}}', key)],
               description="A sudden jump means the model is being asked something different "
                           "(prediction drift). The true answers arrive much later, so this is the "
                           "live stand-in. Empty until the model gets its first request.")
 
     # ============================================================ 4. drift
-    row(b, "4 · Has the input data drifted away from the training data?", 35)
-    tile(b, "Share of inputs that drifted", 0, drift("drift_share", "drift_share"),
-         unit="percentunit", steps=GREEN_RED(DRIFT_LIMIT), w=8, y=36, h=5, text_mode="value_and_name",
+    row(b, "4 · Has the input data drifted away from the training data?", 46)
+    tile(b, "Inputs that drifted", 0, drift("drift_share", "drift_share"),
+         unit="percentunit", steps=GREEN_RED(DRIFT_LIMIT), w=6, y=47, h=5, text_mode="value_and_name",
          description="Per model, from its latest drift check: the share of watched input columns that "
-                     "drifted. Red at 30% or more (our threshold).")
-    tile(b, "Verdict of the latest check", 8, drift("drift_detected_num", "drift_detected"),
-         unit="none", steps=GREEN_RED(1), w=8, y=36, h=5, text_mode="value_and_name",
+                     "drifted. Red at 30% or more: the lowest threshold with no false alarm and no "
+                     "missed drift in our measurements (reports/monitoring/n500, n1000).")
+    tile(b, "Verdict", 6, drift("drift_detected_num", "drift_detected"),
+         unit="none", steps=GREEN_RED(1), w=6, y=47, h=5, text_mode="value_and_name",
          mappings=[{"type": "value", "options": {"0": {"text": "no drift", "color": "green"},
                                                  "1": {"text": "DRIFT", "color": "red"}}}],
          description="DRIFT = at least 30% of the model's watched inputs drifted.")
+    tile(b, "Predictions checked", 12, drift("rows_current", "drift_rows_checked"), w=6, y=47, h=5,
+         decimals=0, text_mode="value_and_name",
+         steps=[{"color": "red", "value": None}, {"color": "green", "value": 500}],
+         description="How many recent predictions the verdict is based on. Fewer than 500 is not "
+                     "trusted: small batches gave false alarms when we measured.")
     when = (loki(latest("checked_at_unix") + " * 1000", "{{model}}") if cloud
-            else prom("last_drift_check_timestamp * 1000", "{{model}}"))
-    tile(b, "When was it last checked?", 16, when, unit="dateTimeFromNow", w=8, y=36, h=5,
+            else prom(f"last_drift_check_timestamp{{{M}}} * 1000", "{{model}}"))
+    tile(b, "Last checked", 18, when, unit="dateTimeFromNow", w=6, y=47, h=5,
          text_mode="value_and_name", color_mode="value",
          description="Drift checks are run with drift_check.py; this is the newest one per model.")
 
-    p = graph(b, "Drift share over time (red zone = drift)", 0, 41, 12, 9,
+    p = graph(b, "Drift share over time (red zone = drift)", 0, 52, 12, 9,
               [drift("drift_share", "drift_share")], unit="percentunit", limit=DRIFT_LIMIT,
               description="The result of each drift check, held until the next one. Above the red "
                           "line (30%) the model counts as drifted.")
@@ -272,52 +331,74 @@ def build(cloud):
     p["fieldConfig"]["defaults"]["max"] = 1
     columns = (loki(f'last_over_time({column_stream} | json column="column", score="score" '
                     f'| unwrap score [{LOOKBACK}]) by (model, column)', "{{model}} · {{column}}") if cloud
-               else prom("drift_column_score", "{{model}} · {{column}}"))
-    p = bars(b, "Which inputs drifted? (score per input)", 12, 41, 12, 9, columns, decimals=2,
+               else prom(f"drift_column_score{{{M}}}", "{{model}} · {{column}}"))
+    p = bars(b, "Which inputs drifted? (score per input)", 12, 52, 12, 9, columns, decimals=2,
              steps=[{"color": "green", "value": None}, {"color": "red", "value": 0.1}],
              description="How far each input has moved from the training data in the latest check "
                          "(Evidently's score; bigger = more different). Red from 0.1, Evidently's limit "
                          "for the Wasserstein distance used on these columns.")
     p["options"].update(displayMode="basic", valueMode="text")
 
-    # ============================================================ 5. records
-    y = 50
-    row(b, "5 · Unusual requests" + (" and the prediction records" if cloud else ""), y)
-    graph(b, "Flagged what-if answers per minute", 0, y + 1, 12 if cloud else 24, 7,
-          [prom(f"sum by (model, flag) (rate(model_out_of_range_total{window})) * 60", "{{model}} · {{flag}}")],
-          unit="reqpm", by_model=False,
-          description="For example Model 3 asked about CO2 above the highest training year (2024). "
-                      "The API still answers, but marks the answer as a what-if.")
-    y += 8
+    # ============================================================ 5. retraining
+    row(b, "5 · Retraining: is it needed, and what did the trigger do?", 61)
+    tile(b, "Retraining needed?", 0, retrain("retraining_needed", "retraining_needed"),
+         unit="none", steps=GREEN_RED(1), w=8, y=62, h=5, text_mode="value_and_name", mappings=yes_no,
+         description="The retraining trigger's last decision per model. YES when the latest drift "
+                     "check, on enough predictions, said DRIFT. This is a rule, not a probability.")
+    tile(b, "What the trigger did last", 8, retrain("action_num", "retrain_last_action"),
+         unit="none", w=8, y=62, h=5, text_mode="value_and_name", color_mode="value",
+         steps=[{"color": "text", "value": None}],
+         mappings=[{"type": "value", "options": {
+             "0": {"text": "nothing (no drift)", "color": "green"},
+             "1": {"text": "dry run", "color": "blue"},
+             "2": {"text": "retrained + registered", "color": "green"},
+             "3": {"text": "retrain failed a gate", "color": "red"}}}],
+         description="Dry run = it said what it would do and ran nothing. Retrained = training ran and "
+                     "every quality gate passed, so a new version was registered. Failed = a step or a "
+                     "gate failed, so the old champion keeps serving.")
+    runs = (loki(f'sum by (model) (sum_over_time({retrain_stream} | json retrained_num="retrained_num" '
+                 f'| unwrap retrained_num [{LOOKBACK}]))', "{{model}}") if cloud
+            else prom(f"retrain_runs_total{{{M}}}", "{{model}}"))
+    tile(b, "New versions from retraining", 16, runs, w=8, y=62, h=5, decimals=0,
+         text_mode="value_and_name", color_mode="value",
+         description="How many times the trigger retrained a model and the result passed every gate"
+                     + (" (last 7 days)." if cloud else "."))
+
+    # ============================================================ 6. records
+    y = 67
     if cloud:
-        graph(b, "Predictions per minute, by scenario", 12, y - 7, 12, 7,
-              [loki('sum by (scenario) (count_over_time({app="climate-api", kind="prediction", '
-                    'env="render"} | json scenario="scenario" [1m]))', "{{scenario}}")],
-              by_model=False, bars=True, stacked=True,
-              description="Counted from the prediction records. 'normal' and 'drift' are the labels "
-                          "simulate.py sends; traffic without a label has no scenario.")
-        p = b.add("logs", "Latest prediction records sent by the deployed API", 0, y, 24, 9,
-                  [loki('{app="climate-api", kind="prediction", env="render"}')],
+        row(b, "6 · The prediction records from the deployed API", y)
+        p = graph(b, "Predictions per minute, by scenario", 0, y + 1, 24, 7,
+                  [loki('sum by (scenario) (count_over_time({app="climate-api", kind="prediction", '
+                        'env="render", ' + M + '} | json scenario="scenario" [1m]))', "{{scenario}}")],
+                  by_model=False, bars=True, stacked=True,
+                  description="Counted from the prediction records. 'normal' and 'drift' are the labels "
+                              "simulate.py sends; traffic without a label is shown as unlabelled.")
+        p["transformations"] = [{"id": "renameByRegex",
+                                 "options": {"regex": "^(Value|\\{\\}|)$", "renamePattern": "unlabelled"}}]
+        p = b.add("logs", "Latest prediction records sent by the deployed API", 0, y + 8, 24, 9,
+                  [loki('{app="climate-api", kind="prediction", env="render", ' + M + "}")],
                   "Each line is one prediction: inputs, answer, model version. No personal data.")
         p["options"] = {"showTime": True, "wrapLogMessage": False, "prettifyLogMessage": False,
                         "enableLogDetails": True, "sortOrder": "Descending", "dedupStrategy": "none"}
-        y += 9
+        y += 17
 
-    p = b.add("text", "How this page fits the MLOps pipeline", 0, y, 24, 5)
-    where = ("**This is production.** Traffic numbers come from the deployed API's `/metrics`, read by "
-             "Grafana Cloud once a minute. The API sends every prediction record to Loki; "
-             "`drift_check.py --source loki --publish` compares them with the training data and sends "
-             "the result back here."
+    p = b.add("text", "How this page fits the MLOps pipeline", 0, y, 24, 6)
+    where = ("**This is production.** Traffic and model-quality numbers come from the deployed API's "
+             "`/metrics`, read by Grafana Cloud once a minute. The API sends every prediction record to "
+             "Loki; `drift_check.py --source loki --publish` compares them with the training data, and "
+             "`retrain_trigger.py --publish` records what was decided."
              if cloud else
-             "**This is the laptop stack.** Traffic numbers come from the local API's `/metrics`, read "
-             "by Prometheus every 15 s. Drift numbers come from `drift_check.py`, whose result files "
-             "the API reads.")
+             "**This is the laptop stack.** Numbers come from the local API's `/metrics`, read by "
+             "Prometheus every 15 s. Drift and retraining numbers come from `drift_check.py` and "
+             "`retrain_trigger.py`, whose result files the API reads.")
+    links = " · ".join(f"[{name}]({url})" for name, url in LINKS)
     p["options"] = {"mode": "markdown", "content":
                     "**Pipeline:** data (DVC) → training + walk-forward exams (MLflow) → quality gates → "
                     "Model Registry (alias `champion`) → CI tests → Docker image → deploy → "
                     "**monitoring (this page)** → drift check (Evidently) → retraining trigger → gates "
                     f"again.\n\n{where} Drift is declared when at least **30%** of a model's watched "
-                    "input columns drift (our threshold)."}
+                    f"input columns drift, on at least 500 predictions.\n\n**Where to look next:** {links}"}
 
     # a title must fit its panel: about 3.5 characters per grid column on a laptop screen
     for q in b.panels:
@@ -331,6 +412,13 @@ def build(cloud):
         variables.append({"name": "logs", "label": "Logs source", "type": "datasource", "query": "loki",
                           "regex": "/-logs$/", "current": {}, "hide": 0, "includeAll": False,
                           "multi": False, "refresh": 1, "options": []})
+    variables.append({
+        "name": "model", "label": "Model", "type": "custom", "query": "m1,m2,m3,rain",
+        "includeAll": True, "allValue": ".*", "multi": True, "hide": 0,
+        "current": {"selected": True, "text": ["All"], "value": ["$__all"]},
+        "options": [{"selected": True, "text": "All", "value": "$__all"}]
+                   + [{"selected": False, "text": m, "value": m} for m in MODEL_COLORS],
+        "description": "Show only the chosen models in the table, graphs and drift panels."})
     default = "5m" if cloud else "1m"
     variables.append({
         "name": "window", "label": "Rate window", "type": "custom", "query": "5m,2m,1m",
@@ -339,13 +427,31 @@ def build(cloud):
         "hide": 0, "includeAll": False, "multi": False,
         "description": "How far back each rate looks. It must cover at least two readings: Grafana "
                        "Cloud reads once a minute (use 5m); the laptop stack every 15 s (1m works)."})
+
+    # vertical marks on every graph: when the API restarted (a deploy) and when drift was checked
+    marks = [{"name": "API restarts (deploys)", "datasource": PROM, "enable": True, "iconColor": "blue",
+              "expr": "max(process_start_time_seconds) * 1000", "useValueForTime": True,
+              "titleFormat": "API restarted (deploy)", "step": "5m"}]
+    if cloud:
+        marks.append({"name": "Drift checks", "datasource": LOKI, "enable": True, "iconColor": "orange",
+                      "expr": drift_stream + ' | json | line_format "drift share {{.drift_share}} on '
+                                             '{{.rows_current}} predictions"',
+                      "titleFormat": "Drift check: {{model}}"})
+    else:
+        marks.append({"name": "Drift checks", "datasource": PROM, "enable": True, "iconColor": "orange",
+                      "expr": "last_drift_check_timestamp * 1000", "useValueForTime": True,
+                      "titleFormat": "Drift check: {{model}}", "step": "5m"})
+
     return {"uid": "climate-mlops-prod" if cloud else "climate-mlops",
             "title": "Climate MLOps (production)" if cloud else "Climate MLOps",
             "tags": ["climate", "mlops"] + (["production"] if cloud else []),
-            "timezone": "browser", "schemaVersion": 39, "version": 7, "editable": False,
+            "timezone": "browser", "schemaVersion": 39, "version": 8, "editable": False,
             "graphTooltip": 1, "refresh": "30s" if cloud else "10s",
             "time": {"from": "now-1h" if cloud else "now-30m", "to": "now"},
-            "panels": b.panels, "templating": {"list": variables}, "annotations": {"list": []}}
+            "links": [{"title": name, "url": url, "type": "link", "icon": "external link",
+                       "targetBlank": True, "tooltip": name} for name, url in LINKS],
+            "panels": b.panels, "templating": {"list": variables},
+            "annotations": {"list": marks}}
 
 
 def main():

@@ -26,6 +26,19 @@ models appear in the same Grafana panels:
   drift_detected{model}                         1 if the last drift check said "drift", else 0
   last_drift_check_timestamp{model}             when that check ran (seconds since 1970)
   drift_column_score{model,column}              each watched column's drift score in that check
+  drift_rows_checked{model}                     how many predictions that check looked at
+  retraining_needed{model}                      1 if the retraining trigger's last decision was
+                                                "this model should be retrained", else 0
+  retrain_last_action{model}                    its last action: 0 none, 1 dry run, 2 retrained, 3 failed
+  retrain_runs_total{model}                     how many times it really retrained and registered
+  model_gates_passed{model}, model_gates_total{model}
+                                                quality gates the served version passed, out of how many
+  model_exam_skill_pct{model}                   its skill on the final exam against the simple baseline
+  model_training_info{model,champion,years}=1   which model type won and the years it was trained on
+
+The quality numbers come from the model registry: download_models.py saves them into
+model_store/versions.json when the image is built. The retraining numbers come from
+reports/monitoring/retraining_log.csv, written by retrain_trigger.py.
 
 Prediction drift: for our models the true answer (the real temperature, the real
 CO2 growth) arrives months or years later, so accuracy cannot be watched live. What
@@ -137,6 +150,45 @@ def drift_report_dir():
     return Path(os.getenv("DRIFT_REPORT_DIR", "reports/monitoring"))
 
 
+RETRAIN_ACTIONS = {"no_action": 0, "dry_run": 1, "retrained": 2, "failed": 3}
+
+
+def read_retraining_log():
+    """{model key: {"needed", "action", "retrained"}} from retraining_log.csv."""
+    import csv
+    path = drift_report_dir() / "retraining_log.csv"
+    out = {}
+    if not path.exists():
+        return out
+    try:
+        with open(path, newline="", encoding="utf-8") as f:
+            for row in csv.DictReader(f):                    # oldest first: the last row wins
+                m = out.setdefault(row.get("model", "?"), {"needed": 0, "action": 0, "retrained": 0})
+                m["needed"] = 1 if str(row.get("retraining_needed", "")).strip() == "1" else 0
+                m["action"] = RETRAIN_ACTIONS.get(row.get("action"), 0)
+                m["retrained"] += 1 if row.get("action") == "retrained" else 0
+    except Exception as e:
+        log.warning("could not read %s: %s", path, e)
+    return out
+
+
+def read_model_quality():
+    """{model key: quality dict} from model_store/versions.json (see download_models.py).
+    The key is the first part of the registered name: m1_country_emissions -> m1."""
+    path = Path(os.getenv("MODEL_DIR", "model_store")) / "versions.json"
+    out = {}
+    if not path.exists():
+        return out
+    try:
+        for name, entry in json.loads(path.read_text()).items():
+            quality = entry.get("quality") or {}
+            if quality:
+                out[name.split("_")[0]] = quality
+    except Exception as e:
+        log.warning("could not read %s: %s", path, e)
+    return out
+
+
 def read_drift_results():
     """{model key: contents of its drift_latest.json} for every model that has one."""
     results = {}
@@ -183,6 +235,8 @@ class _ReadAtScrape:
                                      labels=["model"])
         when = GaugeMetricFamily("last_drift_check_timestamp",
                                  "When the last drift check ran (Unix seconds)", labels=["model"])
+        rows = GaugeMetricFamily("drift_rows_checked", "Predictions the last drift check looked at",
+                                 labels=["model"])
         col_score = GaugeMetricFamily("drift_column_score",
                                       "Drift score of one watched input column in the last check",
                                       labels=["model", "column"])
@@ -190,6 +244,8 @@ class _ReadAtScrape:
             for column, c in (r.get("columns") or {}).items():
                 if isinstance(c, dict) and c.get("score") is not None:
                     col_score.add_metric([model, column], float(c["score"]))
+            if r.get("rows_current") is not None:
+                rows.add_metric([model], float(r["rows_current"]))
             try:
                 share.add_metric([model], float(r["drift_share"]))
                 detected.add_metric([model], 1.0 if r["drift_detected"] else 0.0)
@@ -200,6 +256,44 @@ class _ReadAtScrape:
         yield detected
         yield when
         yield col_score
+        yield rows
+
+        needed = GaugeMetricFamily("retraining_needed", "1 if the trigger's last decision was to retrain",
+                                   labels=["model"])
+        action = GaugeMetricFamily("retrain_last_action",
+                                   "Last trigger action: 0 none, 1 dry run, 2 retrained, 3 failed",
+                                   labels=["model"])
+        runs = GaugeMetricFamily("retrain_runs_total", "Times the trigger retrained and registered",
+                                 labels=["model"])
+        for model, r in read_retraining_log().items():
+            needed.add_metric([model], r["needed"])
+            action.add_metric([model], r["action"])
+            runs.add_metric([model], r["retrained"])
+        yield needed
+        yield action
+        yield runs
+
+        passed = GaugeMetricFamily("model_gates_passed", "Quality gates the served version passed",
+                                   labels=["model"])
+        total = GaugeMetricFamily("model_gates_total", "Quality gates the served version was checked on",
+                                  labels=["model"])
+        skill = GaugeMetricFamily("model_exam_skill_pct",
+                                  "Skill on the final exam against the simple baseline (%)", labels=["model"])
+        trained = GaugeMetricFamily("model_training_info", "Winning model type and training years (always 1)",
+                                    labels=["model", "champion", "years"])
+        for model, q in read_model_quality().items():
+            if q.get("gates_total"):
+                passed.add_metric([model], float(q.get("gates_passed", 0)))
+                total.add_metric([model], float(q["gates_total"]))
+            if q.get("final_exam_skill_pct") is not None:
+                skill.add_metric([model], float(q["final_exam_skill_pct"]))
+            if q.get("champion") or q.get("years"):
+                trained.add_metric([model, str(q.get("champion") or "unknown"),
+                                    str(q.get("years") or "unknown")], 1)
+        yield passed
+        yield total
+        yield skill
+        yield trained
 
 
 _collector = _ReadAtScrape()
