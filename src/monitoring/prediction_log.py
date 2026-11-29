@@ -100,39 +100,48 @@ def log_prediction(model, version, endpoint, inputs, output, flags=None,
     return record
 
 
+def records_to_table(records, model=None, scenario=None, status="ok", last=None):
+    """Prediction records (dicts) as a table: one row per prediction, one column per
+    input (inputs are spread into their own columns). Filters are optional.
+    Used for both sources: the local file and Loki."""
+    import pandas as pd
+
+    rows = []
+    for rec in records:
+        if model and rec.get("model") != model:
+            continue
+        if scenario and rec.get("scenario") != scenario:
+            continue
+        if status and rec.get("status") != status:
+            continue
+        row = {k: rec.get(k) for k in FIELDS if k not in ("inputs", "flags")}
+        row.update(rec.get("inputs") or {})
+        row.update({f"flag_{k}": v for k, v in (rec.get("flags") or {}).items()})
+        rows.append(row)
+    df = pd.DataFrame(rows)
+    if last and len(df) > last:
+        df = df.tail(last).reset_index(drop=True)
+    return df
+
+
 def read_predictions(path=None, model=None, scenario=None, status="ok", last=None):
-    """The log as a table: one row per prediction, one column per input
-    (inputs are spread into their own columns). Filters are optional.
+    """The local log file as a table (see records_to_table).
     Broken lines (for example a line cut off by a crash) are skipped and counted."""
     import pandas as pd
 
     path = Path(path) if path else log_path()
     if not path.exists():
         return pd.DataFrame()
-    rows, broken = [], 0
+    records, broken = [], 0
     with open(path, encoding="utf-8") as f:
         for line in f:
             line = line.strip()
             if not line:
                 continue
             try:
-                rec = json.loads(line)
+                records.append(json.loads(line))
             except json.JSONDecodeError:
                 broken += 1
-                continue
-            if model and rec.get("model") != model:
-                continue
-            if scenario and rec.get("scenario") != scenario:
-                continue
-            if status and rec.get("status") != status:
-                continue
-            row = {k: rec.get(k) for k in FIELDS if k not in ("inputs", "flags")}
-            row.update(rec.get("inputs") or {})
-            row.update({f"flag_{k}": v for k, v in (rec.get("flags") or {}).items()})
-            rows.append(row)
     if broken:
         log.warning("skipped %d broken lines in %s", broken, path)
-    df = pd.DataFrame(rows)
-    if last and len(df) > last:
-        df = df.tail(last).reset_index(drop=True)
-    return df
+    return records_to_table(records, model, scenario, status, last)

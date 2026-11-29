@@ -8,54 +8,604 @@
   ],
   "timezone": "browser",
   "schemaVersion": 39,
-  "version": 5,
-  "refresh": "10s",
+  "version": 7,
+  "editable": false,
+  "graphTooltip": 1,
+  "refresh": "30s",
   "time": {
-    "from": "now-30m",
+    "from": "now-1h",
     "to": "now"
   },
   "panels": [
     {
       "id": 1,
-      "type": "text",
-      "title": "How this dashboard fits the MLOps pipeline",
+      "type": "row",
+      "title": "1 \u00b7 At a glance: is the service healthy?",
+      "description": "",
       "gridPos": {
         "x": 0,
         "y": 0,
         "w": 24,
-        "h": 4
-      },
-      "options": {
-        "mode": "markdown",
-        "content": "**Pipeline:** data (DVC) \u2192 training + walk-forward exams (MLflow) \u2192 quality gates \u2192 Model Registry (alias `champion`) \u2192 CI tests \u2192 Docker image \u2192 deploy on Render \u2192 **monitoring (this page)** \u2192 drift check (Evidently) \u2192 retraining trigger \u2192 gates again.\n\n**This is production.** Traffic numbers come from the deployed API's `/metrics`, read by Grafana Cloud once a minute. Prediction records are sent by the API to Loki; `drift_check.py --source loki --publish` compares them with the training data and sends the result back here. Drift is declared when at least **30%** of a model's watched input columns drift (our threshold)."
-      }
-    },
-    {
-      "id": 2,
-      "type": "row",
-      "title": "Traffic and health",
-      "collapsed": false,
-      "gridPos": {
-        "x": 0,
-        "y": 4,
-        "w": 24,
         "h": 1
       },
+      "collapsed": false,
       "panels": []
     },
     {
+      "id": 2,
+      "type": "stat",
+      "title": "Models loaded",
+      "description": "How many models the API has loaded. 4 means all of them.",
+      "gridPos": {
+        "x": 0,
+        "y": 1,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "count(model_info)",
+          "legendFormat": ""
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 4
+              }
+            ]
+          },
+          "mappings": []
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      }
+    },
+    {
       "id": 3,
-      "type": "timeseries",
-      "title": "Requests per minute, by model",
+      "type": "stat",
+      "title": "Requests (1h)",
+      "description": "Prediction requests to all models in the last hour.",
+      "gridPos": {
+        "x": 4,
+        "y": 1,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum(increase(api_requests_total{model!=\"none\"}[1h])) or vector(0)",
+          "legendFormat": ""
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          },
+          "mappings": [],
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      }
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Errors (1h)",
+      "description": "Share of requests in the last hour answered with an error (4xx or 5xx).",
+      "gridPos": {
+        "x": 8,
+        "y": 1,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "(sum(increase(api_requests_total{status=~\"4..|5..\"}[1h])) or vector(0)) / clamp_min(sum(increase(api_requests_total[1h])), 1)",
+          "legendFormat": ""
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 0.02
+              },
+              {
+                "color": "red",
+                "value": 0.1
+              }
+            ]
+          },
+          "mappings": [],
+          "decimals": 1
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      }
+    },
+    {
+      "id": 5,
+      "type": "stat",
+      "title": "Answer time",
+      "description": "95% of answers were faster than this (estimated from time buckets).",
+      "gridPos": {
+        "x": 12,
+        "y": 1,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(api_request_latency_seconds_bucket[$window])))",
+          "legendFormat": ""
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 0.25
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          },
+          "mappings": [],
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      }
+    },
+    {
+      "id": 6,
+      "type": "stat",
+      "title": "Memory used",
+      "description": "Memory the API uses. Render's free plan allows 512 MB; orange from 80% of that.",
+      "gridPos": {
+        "x": 16,
+        "y": 1,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "max(process_resident_memory_bytes)",
+          "legendFormat": ""
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 429496729.6
+              },
+              {
+                "color": "red",
+                "value": 499289948.16
+              }
+            ]
+          },
+          "mappings": [],
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      }
+    },
+    {
+      "id": 7,
+      "type": "stat",
+      "title": "Drifted models",
+      "description": "How many models' latest drift check said DRIFT. 0 is good.",
+      "gridPos": {
+        "x": 20,
+        "y": 1,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "${logs}"
+          },
+          "expr": "sum(last_over_time({app=\"climate-api\", kind=\"drift\", env=\"render\"} | json drift_detected_num=\"drift_detected_num\" | unwrap drift_detected_num [7d]) by (model))",
+          "legendFormat": "models",
+          "queryType": "range",
+          "step": "1m"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          },
+          "mappings": [],
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "datasource": {
+        "type": "loki",
+        "uid": "${logs}"
+      }
+    },
+    {
+      "id": 8,
+      "type": "row",
+      "title": "2 \u00b7 Which models are live, and how busy are they?",
       "description": "",
+      "gridPos": {
+        "x": 0,
+        "y": 5,
+        "w": 24,
+        "h": 1
+      },
+      "collapsed": false,
+      "panels": []
+    },
+    {
+      "id": 9,
+      "type": "table",
+      "title": "Models being served",
+      "description": "One row per model. Version = the registered version the API is answering with (it changes when a new champion is deployed or rolled back). Flagged = answers outside the trained or tested range.",
+      "gridPos": {
+        "x": 0,
+        "y": 6,
+        "w": 10,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "max by (model, version) (model_info)",
+          "legendFormat": "",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum by (model) (increase(api_requests_total{model!=\"none\"}[1h]))",
+          "legendFormat": "",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "max by (model) (model_prediction_mean)",
+          "legendFormat": "",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "refId": "D",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum by (model) (increase(model_out_of_range_total[1h]))",
+          "legendFormat": "",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "left"
+          },
+          "decimals": 0,
+          "noValue": "0"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Average prediction"
+            },
+            "properties": [
+              {
+                "id": "decimals",
+                "value": 2
+              },
+              {
+                "id": "noValue",
+                "value": "no requests yet"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Flagged (1h)"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "text",
+                      "value": null
+                    },
+                    {
+                      "color": "orange",
+                      "value": 1
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Version"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "blue"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "md"
+      },
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
       },
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "Value #A": true
+            },
+            "indexByName": {
+              "model": 0,
+              "version": 1,
+              "Value #B": 2,
+              "Value #C": 3,
+              "Value #D": 4
+            },
+            "renameByName": {
+              "model": "Model",
+              "version": "Version",
+              "Value #B": "Requests (1h)",
+              "Value #C": "Average prediction",
+              "Value #D": "Flagged (1h)"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "Requests per minute, by model",
+      "description": "How many prediction requests each model receives.",
       "gridPos": {
-        "x": 0,
-        "y": 5,
-        "w": 12,
+        "x": 10,
+        "y": 6,
+        "w": 14,
         "h": 8
       },
       "targets": [
@@ -74,33 +624,100 @@
           "unit": "reqpm",
           "custom": {
             "lineWidth": 2,
-            "fillOpacity": 10
-          }
+            "fillOpacity": 12,
+            "showPoints": "never",
+            "spanNulls": true,
+            "pointSize": 7
+          },
+          "min": 0
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "m1"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "green"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "m2"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "yellow"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "m3"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "blue"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "rain"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "orange"
+                }
+              }
+            ]
+          }
+        ]
       },
       "options": {
         "legend": {
           "displayMode": "list",
-          "placement": "bottom"
+          "placement": "bottom",
+          "showLegend": true
         },
         "tooltip": {
-          "mode": "multi"
+          "mode": "multi",
+          "sort": "desc"
         }
-      }
-    },
-    {
-      "id": 4,
-      "type": "timeseries",
-      "title": "Errors per minute (4xx / 5xx)",
-      "description": "",
+      },
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
-      },
+      }
+    },
+    {
+      "id": 11,
+      "type": "timeseries",
+      "title": "Answers per minute, by result",
+      "description": "Green (200) = answered. Orange (4xx) = the request was refused, for example 422 for invalid inputs. Red (5xx) = the API failed.",
       "gridPos": {
-        "x": 12,
-        "y": 5,
+        "x": 0,
+        "y": 14,
         "w": 12,
         "h": 8
       },
@@ -111,8 +728,8 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (model, status) (rate(api_requests_total{status=~\"4..|5..\"}[$window])) * 60",
-          "legendFormat": "{{model}} {{status}}"
+          "expr": "sum by (status) (rate(api_requests_total[$window])) * 60",
+          "legendFormat": "{{status}}"
         }
       ],
       "fieldConfig": {
@@ -120,33 +737,104 @@
           "unit": "reqpm",
           "custom": {
             "lineWidth": 2,
-            "fillOpacity": 10
-          }
+            "fillOpacity": 12,
+            "showPoints": "never",
+            "spanNulls": true,
+            "pointSize": 7,
+            "stacking": {
+              "mode": "normal",
+              "group": "A"
+            }
+          },
+          "min": 0
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^2/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "green"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^3/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "blue"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^4/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "orange"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^5/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "red"
+                }
+              }
+            ]
+          }
+        ]
       },
       "options": {
         "legend": {
           "displayMode": "list",
-          "placement": "bottom"
+          "placement": "bottom",
+          "showLegend": true
         },
         "tooltip": {
-          "mode": "multi"
+          "mode": "multi",
+          "sort": "desc"
         }
-      }
-    },
-    {
-      "id": 5,
-      "type": "timeseries",
-      "title": "Answer time, 95th percentile",
-      "description": "95% of answers were faster than this.",
+      },
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
-      },
+      }
+    },
+    {
+      "id": 12,
+      "type": "timeseries",
+      "title": "Answer time (95% of answers are faster)",
+      "description": "Estimated from time buckets, per model.",
       "gridPos": {
-        "x": 0,
-        "y": 13,
+        "x": 12,
+        "y": 14,
         "w": 12,
         "h": 8
       },
@@ -166,87 +854,115 @@
           "unit": "s",
           "custom": {
             "lineWidth": 2,
-            "fillOpacity": 10
+            "fillOpacity": 12,
+            "showPoints": "never",
+            "spanNulls": true,
+            "pointSize": 7
           }
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "m1"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "green"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "m2"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "yellow"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "m3"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "blue"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "rain"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "orange"
+                }
+              }
+            ]
+          }
+        ]
       },
       "options": {
         "legend": {
           "displayMode": "list",
-          "placement": "bottom"
+          "placement": "bottom",
+          "showLegend": true
         },
         "tooltip": {
-          "mode": "multi"
+          "mode": "multi",
+          "sort": "desc"
         }
-      }
-    },
-    {
-      "id": 6,
-      "type": "table",
-      "title": "Model versions being served (model_info)",
+      },
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
-      },
-      "gridPos": {
-        "x": 12,
-        "y": 13,
-        "w": 12,
-        "h": 8
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${datasource}"
-          },
-          "expr": "max by (model, version) (model_info)",
-          "format": "table",
-          "instant": true
-        }
-      ],
-      "transformations": [
-        {
-          "id": "organize",
-          "options": {
-            "excludeByName": {
-              "Time": true,
-              "Value": true
-            }
-          }
-        }
-      ],
-      "description": "Which registered version of each model the API is answering with. Changes here = a new champion was deployed (or a rollback)."
+      }
     },
     {
       "id": 13,
       "type": "row",
-      "title": "Predictions (prediction drift)",
-      "collapsed": false,
+      "title": "3 \u00b7 What are the models predicting? (average of each model's last 100 answers)",
+      "description": "",
       "gridPos": {
         "x": 0,
-        "y": 21,
+        "y": 22,
         "w": 24,
         "h": 1
       },
+      "collapsed": false,
       "panels": []
     },
     {
       "id": 14,
       "type": "timeseries",
-      "title": "Model 1: average of last 100 predictions: emissions (Mt CO2)",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "${datasource}"
-      },
-      "description": "Average of the model's last 100 predictions (kept by the API). A sudden jump means the model is being asked something different (prediction drift). Ground truth arrives much later, so this is the live stand-in.",
+      "title": "Model 1 \u00b7 country emissions (Mt CO2)",
+      "description": "A sudden jump means the model is being asked something different (prediction drift). The true answers arrive much later, so this is the live stand-in. Empty until the model gets its first request.",
       "gridPos": {
         "x": 0,
-        "y": 22,
-        "w": 6,
-        "h": 8
+        "y": 23,
+        "w": 12,
+        "h": 6
       },
       "targets": [
         {
@@ -255,45 +971,111 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "legendFormat": "m1",
-          "expr": "model_prediction_mean{model=\"m1\"}"
+          "expr": "model_prediction_mean{model=\"m1\"}",
+          "legendFormat": "m1"
         }
       ],
       "fieldConfig": {
         "defaults": {
           "unit": "short",
-          "decimals": 2,
           "custom": {
             "lineWidth": 2,
-            "fillOpacity": 10
-          }
+            "fillOpacity": 12,
+            "showPoints": "never",
+            "spanNulls": true,
+            "pointSize": 7
+          },
+          "decimals": 2
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "m1"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "green"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "m2"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "yellow"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "m3"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "blue"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "rain"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "orange"
+                }
+              }
+            ]
+          }
+        ]
       },
       "options": {
         "legend": {
-          "displayMode": "hidden",
-          "placement": "bottom"
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
         },
         "tooltip": {
-          "mode": "single"
+          "mode": "multi",
+          "sort": "desc"
         }
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
       }
     },
     {
       "id": 15,
       "type": "timeseries",
-      "title": "Model 2: average of last 100 predictions: CO2 growth (ppm/yr)",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "${datasource}"
-      },
-      "description": "Average of the model's last 100 predictions (kept by the API). A sudden jump means the model is being asked something different (prediction drift). Ground truth arrives much later, so this is the live stand-in.",
+      "title": "Model 2 \u00b7 yearly CO2 growth (ppm per year)",
+      "description": "A sudden jump means the model is being asked something different (prediction drift). The true answers arrive much later, so this is the live stand-in. Empty until the model gets its first request.",
       "gridPos": {
-        "x": 6,
-        "y": 22,
-        "w": 6,
-        "h": 8
+        "x": 12,
+        "y": 23,
+        "w": 12,
+        "h": 6
       },
       "targets": [
         {
@@ -302,45 +1084,111 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "legendFormat": "m2",
-          "expr": "model_prediction_mean{model=\"m2\"}"
+          "expr": "model_prediction_mean{model=\"m2\"}",
+          "legendFormat": "m2"
         }
       ],
       "fieldConfig": {
         "defaults": {
           "unit": "short",
-          "decimals": 2,
           "custom": {
             "lineWidth": 2,
-            "fillOpacity": 10
-          }
+            "fillOpacity": 12,
+            "showPoints": "never",
+            "spanNulls": true,
+            "pointSize": 7
+          },
+          "decimals": 2
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "m1"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "green"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "m2"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "yellow"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "m3"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "blue"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "rain"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "orange"
+                }
+              }
+            ]
+          }
+        ]
       },
       "options": {
         "legend": {
-          "displayMode": "hidden",
-          "placement": "bottom"
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
         },
         "tooltip": {
-          "mode": "single"
+          "mode": "multi",
+          "sort": "desc"
         }
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
       }
     },
     {
       "id": 16,
       "type": "timeseries",
-      "title": "Model 3: average of last 100 predictions: temperature anomaly (\u00b0C)",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "${datasource}"
-      },
-      "description": "Average of the model's last 100 predictions (kept by the API). A sudden jump means the model is being asked something different (prediction drift). Ground truth arrives much later, so this is the live stand-in.",
+      "title": "Model 3 \u00b7 India temperature anomaly (\u00b0C)",
+      "description": "A sudden jump means the model is being asked something different (prediction drift). The true answers arrive much later, so this is the live stand-in. Empty until the model gets its first request.",
       "gridPos": {
-        "x": 12,
-        "y": 22,
-        "w": 6,
-        "h": 8
+        "x": 0,
+        "y": 29,
+        "w": 12,
+        "h": 6
       },
       "targets": [
         {
@@ -349,45 +1197,111 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "legendFormat": "m3",
-          "expr": "model_prediction_mean{model=\"m3\"}"
+          "expr": "model_prediction_mean{model=\"m3\"}",
+          "legendFormat": "m3"
         }
       ],
       "fieldConfig": {
         "defaults": {
           "unit": "short",
-          "decimals": 2,
           "custom": {
             "lineWidth": 2,
-            "fillOpacity": 10
-          }
+            "fillOpacity": 12,
+            "showPoints": "never",
+            "spanNulls": true,
+            "pointSize": 7
+          },
+          "decimals": 2
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "m1"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "green"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "m2"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "yellow"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "m3"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "blue"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "rain"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "orange"
+                }
+              }
+            ]
+          }
+        ]
       },
       "options": {
         "legend": {
-          "displayMode": "hidden",
-          "placement": "bottom"
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
         },
         "tooltip": {
-          "mode": "single"
+          "mode": "multi",
+          "sort": "desc"
         }
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
       }
     },
     {
       "id": 17,
       "type": "timeseries",
-      "title": "Rain: average of last 100 predictions: value (as logged)",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "${datasource}"
-      },
-      "description": "Average of the model's last 100 predictions (kept by the API). A sudden jump means the model is being asked something different (prediction drift). Ground truth arrives much later, so this is the live stand-in.",
+      "title": "Rain model \u00b7 predicted value (as logged)",
+      "description": "A sudden jump means the model is being asked something different (prediction drift). The true answers arrive much later, so this is the live stand-in. Empty until the model gets its first request.",
       "gridPos": {
-        "x": 18,
-        "y": 22,
-        "w": 6,
-        "h": 8
+        "x": 12,
+        "y": 29,
+        "w": 12,
+        "h": 6
       },
       "targets": [
         {
@@ -396,57 +1310,124 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "legendFormat": "rain",
-          "expr": "model_prediction_mean{model=\"rain\"}"
+          "expr": "model_prediction_mean{model=\"rain\"}",
+          "legendFormat": "rain"
         }
       ],
       "fieldConfig": {
         "defaults": {
           "unit": "short",
-          "decimals": 2,
           "custom": {
             "lineWidth": 2,
-            "fillOpacity": 10
-          }
+            "fillOpacity": 12,
+            "showPoints": "never",
+            "spanNulls": true,
+            "pointSize": 7
+          },
+          "decimals": 2
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "m1"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "green"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "m2"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "yellow"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "m3"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "blue"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "rain"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "orange"
+                }
+              }
+            ]
+          }
+        ]
       },
       "options": {
         "legend": {
-          "displayMode": "hidden",
-          "placement": "bottom"
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
         },
         "tooltip": {
-          "mode": "single"
+          "mode": "multi",
+          "sort": "desc"
         }
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
       }
     },
     {
-      "id": 7,
+      "id": 18,
       "type": "row",
-      "title": "Drift and model risk",
-      "collapsed": false,
+      "title": "4 \u00b7 Has the input data drifted away from the training data?",
+      "description": "",
       "gridPos": {
         "x": 0,
-        "y": 30,
+        "y": 35,
         "w": 24,
         "h": 1
       },
+      "collapsed": false,
       "panels": []
     },
     {
-      "id": 8,
+      "id": 19,
       "type": "stat",
-      "title": "Drift share (share of watched columns that drifted)",
-      "description": "Latest published drift check per model (last 7 days). Red at 30% or more.",
-      "datasource": {
-        "type": "loki",
-        "uid": "${logs}"
-      },
+      "title": "Share of inputs that drifted",
+      "description": "Per model, from its latest drift check: the share of watched input columns that drifted. Red at 30% or more (our threshold).",
       "gridPos": {
         "x": 0,
-        "y": 31,
-        "w": 12,
+        "y": 36,
+        "w": 8,
         "h": 5
       },
       "targets": [
@@ -458,7 +1439,8 @@
           },
           "expr": "last_over_time({app=\"climate-api\", kind=\"drift\", env=\"render\"} | json drift_share=\"drift_share\" | unwrap drift_share [7d]) by (model)",
           "legendFormat": "{{model}}",
-          "queryType": "instant"
+          "queryType": "range",
+          "step": "1m"
         }
       ],
       "fieldConfig": {
@@ -485,6 +1467,7 @@
         "colorMode": "background",
         "graphMode": "none",
         "textMode": "value_and_name",
+        "justifyMode": "center",
         "reduceOptions": {
           "calcs": [
             "lastNotNull"
@@ -492,21 +1475,21 @@
           "fields": "",
           "values": false
         }
-      }
-    },
-    {
-      "id": 9,
-      "type": "stat",
-      "title": "Drift detected?",
-      "description": "",
+      },
       "datasource": {
         "type": "loki",
         "uid": "${logs}"
-      },
+      }
+    },
+    {
+      "id": 20,
+      "type": "stat",
+      "title": "Verdict of the latest check",
+      "description": "DRIFT = at least 30% of the model's watched inputs drifted.",
       "gridPos": {
-        "x": 12,
-        "y": 31,
-        "w": 12,
+        "x": 8,
+        "y": 36,
+        "w": 8,
         "h": 5
       },
       "targets": [
@@ -518,7 +1501,8 @@
           },
           "expr": "last_over_time({app=\"climate-api\", kind=\"drift\", env=\"render\"} | json drift_detected_num=\"drift_detected_num\" | unwrap drift_detected_num [7d]) by (model)",
           "legendFormat": "{{model}}",
-          "queryType": "instant"
+          "queryType": "range",
+          "step": "1m"
         }
       ],
       "fieldConfig": {
@@ -559,6 +1543,7 @@
         "colorMode": "background",
         "graphMode": "none",
         "textMode": "value_and_name",
+        "justifyMode": "center",
         "reduceOptions": {
           "calcs": [
             "lastNotNull"
@@ -566,134 +1551,22 @@
           "fields": "",
           "values": false
         }
-      }
-    },
-    {
-      "id": 10,
-      "type": "timeseries",
-      "title": "Drift share over time",
-      "description": "One point per published drift check. The red area starts at the 30% threshold.",
+      },
       "datasource": {
         "type": "loki",
         "uid": "${logs}"
-      },
-      "gridPos": {
-        "x": 0,
-        "y": 36,
-        "w": 12,
-        "h": 8
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "loki",
-            "uid": "${logs}"
-          },
-          "expr": "last_over_time({app=\"climate-api\", kind=\"drift\", env=\"render\"} | json drift_share=\"drift_share\" | unwrap drift_share [$__interval]) by (model)",
-          "legendFormat": "{{model}}",
-          "queryType": "range"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "percentunit",
-          "custom": {
-            "lineWidth": 2,
-            "fillOpacity": 10,
-            "thresholdsStyle": {
-              "mode": "line+area"
-            },
-            "showPoints": "always",
-            "spanNulls": true,
-            "pointSize": 8
-          },
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "green",
-                "value": null
-              },
-              {
-                "color": "red",
-                "value": 0.3
-              }
-            ]
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom"
-        },
-        "tooltip": {
-          "mode": "multi"
-        }
       }
     },
     {
-      "id": 11,
-      "type": "timeseries",
-      "title": "Answers outside the trained or tested range, per minute",
-      "description": "For example m3 answers for CO2 above the highest training year (2024), which the API flags as what-ifs.",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "${datasource}"
-      },
-      "gridPos": {
-        "x": 12,
-        "y": 36,
-        "w": 12,
-        "h": 8
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${datasource}"
-          },
-          "expr": "sum by (model, flag) (rate(model_out_of_range_total[$window])) * 60",
-          "legendFormat": "{{model}} {{flag}}"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "reqpm",
-          "custom": {
-            "lineWidth": 2,
-            "fillOpacity": 10
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom"
-        },
-        "tooltip": {
-          "mode": "multi"
-        }
-      }
-    },
-    {
-      "id": 12,
+      "id": 21,
       "type": "stat",
-      "title": "Last drift check",
-      "description": "",
-      "datasource": {
-        "type": "loki",
-        "uid": "${logs}"
-      },
+      "title": "When was it last checked?",
+      "description": "Drift checks are run with drift_check.py; this is the newest one per model.",
       "gridPos": {
-        "x": 0,
-        "y": 44,
-        "w": 24,
-        "h": 4
+        "x": 16,
+        "y": 36,
+        "w": 8,
+        "h": 5
       },
       "targets": [
         {
@@ -704,7 +1577,8 @@
           },
           "expr": "last_over_time({app=\"climate-api\", kind=\"drift\", env=\"render\"} | json checked_at_unix=\"checked_at_unix\" | unwrap checked_at_unix [7d]) by (model) * 1000",
           "legendFormat": "{{model}}",
-          "queryType": "instant"
+          "queryType": "range",
+          "step": "1m"
         }
       ],
       "fieldConfig": {
@@ -724,9 +1598,10 @@
         "overrides": []
       },
       "options": {
-        "colorMode": "background",
+        "colorMode": "value",
         "graphMode": "none",
         "textMode": "value_and_name",
+        "justifyMode": "center",
         "reduceOptions": {
           "calcs": [
             "lastNotNull"
@@ -734,6 +1609,394 @@
           "fields": "",
           "values": false
         }
+      },
+      "datasource": {
+        "type": "loki",
+        "uid": "${logs}"
+      }
+    },
+    {
+      "id": 22,
+      "type": "timeseries",
+      "title": "Drift share over time (red zone = drift)",
+      "description": "The result of each drift check, held until the next one. Above the red line (30%) the model counts as drifted.",
+      "gridPos": {
+        "x": 0,
+        "y": 41,
+        "w": 12,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "${logs}"
+          },
+          "expr": "last_over_time({app=\"climate-api\", kind=\"drift\", env=\"render\"} | json drift_share=\"drift_share\" | unwrap drift_share [7d]) by (model)",
+          "legendFormat": "{{model}}",
+          "queryType": "range",
+          "step": "1m"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 12,
+            "showPoints": "never",
+            "spanNulls": true,
+            "pointSize": 7,
+            "thresholdsStyle": {
+              "mode": "line+area"
+            },
+            "lineInterpolation": "stepAfter"
+          },
+          "min": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 0.3
+              }
+            ]
+          },
+          "max": 1
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "m1"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "green"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "m2"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "yellow"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "m3"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "blue"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "rain"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "orange"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "datasource": {
+        "type": "loki",
+        "uid": "${logs}"
+      }
+    },
+    {
+      "id": 23,
+      "type": "bargauge",
+      "title": "Which inputs drifted? (score per input)",
+      "description": "How far each input has moved from the training data in the latest check (Evidently's score; bigger = more different). Red from 0.1, Evidently's limit for the Wasserstein distance used on these columns.",
+      "gridPos": {
+        "x": 12,
+        "y": 41,
+        "w": 12,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "${logs}"
+          },
+          "expr": "last_over_time({app=\"climate-api\", kind=\"drift_column\", env=\"render\"} | json column=\"column\", score=\"score\" | unwrap score [7d]) by (model, column)",
+          "legendFormat": "{{model}} \u00b7 {{column}}",
+          "queryType": "range",
+          "step": "1m"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 0.1
+              }
+            ]
+          },
+          "decimals": 2
+        },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "showUnfilled": true,
+        "valueMode": "text",
+        "minVizHeight": 14,
+        "maxVizHeight": 40,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "datasource": {
+        "type": "loki",
+        "uid": "${logs}"
+      }
+    },
+    {
+      "id": 24,
+      "type": "row",
+      "title": "5 \u00b7 Unusual requests and the prediction records",
+      "description": "",
+      "gridPos": {
+        "x": 0,
+        "y": 50,
+        "w": 24,
+        "h": 1
+      },
+      "collapsed": false,
+      "panels": []
+    },
+    {
+      "id": 25,
+      "type": "timeseries",
+      "title": "Flagged what-if answers per minute",
+      "description": "For example Model 3 asked about CO2 above the highest training year (2024). The API still answers, but marks the answer as a what-if.",
+      "gridPos": {
+        "x": 0,
+        "y": 51,
+        "w": 12,
+        "h": 7
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum by (model, flag) (rate(model_out_of_range_total[$window])) * 60",
+          "legendFormat": "{{model}} \u00b7 {{flag}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqpm",
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 12,
+            "showPoints": "never",
+            "spanNulls": true,
+            "pointSize": 7
+          },
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      }
+    },
+    {
+      "id": 26,
+      "type": "timeseries",
+      "title": "Predictions per minute, by scenario",
+      "description": "Counted from the prediction records. 'normal' and 'drift' are the labels simulate.py sends; traffic without a label has no scenario.",
+      "gridPos": {
+        "x": 12,
+        "y": 51,
+        "w": 12,
+        "h": 7
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "${logs}"
+          },
+          "expr": "sum by (scenario) (count_over_time({app=\"climate-api\", kind=\"prediction\", env=\"render\"} | json scenario=\"scenario\" [1m]))",
+          "legendFormat": "{{scenario}}",
+          "queryType": "range",
+          "step": "1m"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "lineWidth": 0,
+            "fillOpacity": 70,
+            "showPoints": "never",
+            "spanNulls": true,
+            "pointSize": 7,
+            "drawStyle": "bars",
+            "stacking": {
+              "mode": "normal",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "datasource": {
+        "type": "loki",
+        "uid": "${logs}"
+      }
+    },
+    {
+      "id": 27,
+      "type": "logs",
+      "title": "Latest prediction records sent by the deployed API",
+      "description": "Each line is one prediction: inputs, answer, model version. No personal data.",
+      "gridPos": {
+        "x": 0,
+        "y": 58,
+        "w": 24,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "${logs}"
+          },
+          "expr": "{app=\"climate-api\", kind=\"prediction\", env=\"render\"}",
+          "legendFormat": "",
+          "queryType": "range",
+          "step": "1m"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {
+        "showTime": true,
+        "wrapLogMessage": false,
+        "prettifyLogMessage": false,
+        "enableLogDetails": true,
+        "sortOrder": "Descending",
+        "dedupStrategy": "none"
+      },
+      "datasource": {
+        "type": "loki",
+        "uid": "${logs}"
+      }
+    },
+    {
+      "id": 28,
+      "type": "text",
+      "title": "How this page fits the MLOps pipeline",
+      "description": "",
+      "gridPos": {
+        "x": 0,
+        "y": 67,
+        "w": 24,
+        "h": 5
+      },
+      "targets": [],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {
+        "mode": "markdown",
+        "content": "**Pipeline:** data (DVC) \u2192 training + walk-forward exams (MLflow) \u2192 quality gates \u2192 Model Registry (alias `champion`) \u2192 CI tests \u2192 Docker image \u2192 deploy \u2192 **monitoring (this page)** \u2192 drift check (Evidently) \u2192 retraining trigger \u2192 gates again.\n\n**This is production.** Traffic numbers come from the deployed API's `/metrics`, read by Grafana Cloud once a minute. The API sends every prediction record to Loki; `drift_check.py --source loki --publish` compares them with the training data and sends the result back here. Drift is declared when at least **30%** of a model's watched input columns drift (our threshold)."
       }
     }
   ],
@@ -744,12 +2007,12 @@
         "label": "Data source",
         "type": "datasource",
         "query": "prometheus",
+        "regex": "/-prom$/",
         "current": {},
         "hide": 0,
         "includeAll": false,
         "multi": false,
         "refresh": 1,
-        "regex": "/-prom$/",
         "options": []
       },
       {
@@ -795,12 +2058,11 @@
         "hide": 0,
         "includeAll": false,
         "multi": false,
-        "description": "How far back each rate looks. Must cover at least two scrapes: Grafana Cloud scrapes once a minute (use 5m); the laptop stack scrapes every 15 s (1m also works)."
+        "description": "How far back each rate looks. It must cover at least two readings: Grafana Cloud reads once a minute (use 5m); the laptop stack every 15 s (1m works)."
       }
     ]
   },
   "annotations": {
     "list": []
-  },
-  "editable": false
+  }
 }

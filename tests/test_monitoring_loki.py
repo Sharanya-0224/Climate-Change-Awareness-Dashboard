@@ -143,12 +143,20 @@ def test_fetch_needs_the_read_token(monkeypatch):
 
 def test_drift_result_is_published_under_the_api_it_judged(fake):
     from monitoring import drift_check
-    result = {"model": "m3", "drift_share": 0.875, "drift_detected": True, "drift_detected_num": 1,
-              "checked_at_unix": 1795933935.0}
+    result = {"model": "m3", "drift_share": 0.5, "drift_detected": True, "drift_detected_num": 1,
+              "checked_at_unix": 1795933935.0,
+              "columns": {"co2_ppm": {"score": 1.6, "threshold": 0.1, "drifted": True, "method": "W"},
+                          "month": {"score": 0.07, "threshold": 0.1, "drifted": False, "method": "W"}}}
     assert drift_check.publish(result, "render").startswith("published")
-    labels, _, line = fake.stored[-1]
+    by_kind = {}
+    for labels, _, line in fake.stored:
+        by_kind.setdefault(labels["kind"], []).append((labels, json.loads(line)))
+    labels, summary = by_kind["drift"][0]
     assert labels == {"app": "climate-api", "env": "render", "kind": "drift", "model": "m3"}
-    assert json.loads(line)["drift_share"] == 0.875
+    assert summary["drift_share"] == 0.5
+    columns = {rec["column"]: rec for _, rec in by_kind["drift_column"]}     # one record per column
+    assert columns["co2_ppm"]["score"] == 1.6 and columns["co2_ppm"]["drifted_num"] == 1
+    assert columns["month"]["drifted_num"] == 0
 
 
 def test_publish_says_so_when_it_cannot(monkeypatch, fake):

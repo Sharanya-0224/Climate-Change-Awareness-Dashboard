@@ -77,7 +77,8 @@ def test_metrics_count_requests_and_read_drift_results(tmp_path, monkeypatch):
     monkeypatch.setenv("DRIFT_REPORT_DIR", str(tmp_path))
     _drift_result(tmp_path, "m3", True, 0.625)
     (tmp_path / "m3" / "drift_latest.json").write_text(json.dumps(
-        {"drift_share": 0.625, "drift_detected": True, "checked_at_unix": 1764237600.0}))
+        {"drift_share": 0.625, "drift_detected": True, "checked_at_unix": 1764237600.0,
+         "columns": {"co2_ppm": {"score": 1.68, "drifted": True}, "month": {"score": None}}}))
     # monkeypatch puts the API's own provider back after this test, so later tests
     # (and other test files) still see the real model versions
     monkeypatch.setattr(metrics, "_model_info_provider", lambda: {"m3": "2", "rain": None})
@@ -96,6 +97,8 @@ def test_metrics_count_requests_and_read_drift_results(tmp_path, monkeypatch):
     assert 'model_info{model="rain",version="none"} 1.0' in text
     assert 'drift_share{model="m3"} 0.625' in text
     assert 'drift_detected{model="m3"} 1.0' in text
+    assert 'drift_column_score{column="co2_ppm",model="m3"} 1.68' in text
+    assert 'column="month"' not in text                     # no score, so no number
 
 
 def test_average_prediction_handles_negatives_and_skips_failures(monkeypatch):

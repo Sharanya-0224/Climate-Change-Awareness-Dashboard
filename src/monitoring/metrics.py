@@ -25,6 +25,7 @@ models appear in the same Grafana panels:
   drift_share{model}                            share of watched columns that drifted (0 to 1)
   drift_detected{model}                         1 if the last drift check said "drift", else 0
   last_drift_check_timestamp{model}             when that check ran (seconds since 1970)
+  drift_column_score{model,column}              each watched column's drift score in that check
 
 Prediction drift: for our models the true answer (the real temperature, the real
 CO2 growth) arrives months or years later, so accuracy cannot be watched live. What
@@ -182,7 +183,13 @@ class _ReadAtScrape:
                                      labels=["model"])
         when = GaugeMetricFamily("last_drift_check_timestamp",
                                  "When the last drift check ran (Unix seconds)", labels=["model"])
+        col_score = GaugeMetricFamily("drift_column_score",
+                                      "Drift score of one watched input column in the last check",
+                                      labels=["model", "column"])
         for model, r in read_drift_results().items():
+            for column, c in (r.get("columns") or {}).items():
+                if isinstance(c, dict) and c.get("score") is not None:
+                    col_score.add_metric([model, column], float(c["score"]))
             try:
                 share.add_metric([model], float(r["drift_share"]))
                 detected.add_metric([model], 1.0 if r["drift_detected"] else 0.0)
@@ -192,6 +199,7 @@ class _ReadAtScrape:
         yield share
         yield detected
         yield when
+        yield col_score
 
 
 _collector = _ReadAtScrape()

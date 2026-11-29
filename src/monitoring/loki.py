@@ -98,6 +98,20 @@ def send_drift_result(result, env):
                      "model": str(result.get("model"))}, result)
 
 
+def send_drift_columns(result, env):
+    """One small record per watched column (kind="drift_column"), so Grafana can show
+    which inputs drifted: {"model", "column", "score", "threshold", "drifted_num"}."""
+    ok = True
+    for column, c in (result.get("columns") or {}).items():
+        if c.get("score") is None:
+            continue
+        ok &= _enqueue({"app": APP, "env": env, "kind": "drift_column", "model": str(result.get("model"))},
+                       {"model": result.get("model"), "column": column, "score": c["score"],
+                        "threshold": c.get("threshold"), "method": c.get("method"),
+                        "drifted_num": 1 if c.get("drifted") else 0})
+    return ok
+
+
 def _enqueue(labels, record):
     if not sending_enabled():
         return False
