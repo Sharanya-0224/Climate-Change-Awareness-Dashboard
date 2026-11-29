@@ -8,7 +8,7 @@
   ],
   "timezone": "browser",
   "schemaVersion": 39,
-  "version": 9,
+  "version": 10,
   "editable": false,
   "graphTooltip": 1,
   "refresh": "30s",
@@ -2561,12 +2561,63 @@
     },
     {
       "id": 35,
+      "type": "row",
+      "title": "7 \u00b7 Alerts: what would e-mail the team right now?",
+      "description": "",
+      "gridPos": {
+        "x": 0,
+        "y": 84,
+        "w": 24,
+        "h": 1
+      },
+      "collapsed": false,
+      "panels": []
+    },
+    {
+      "id": 36,
+      "type": "alertlist",
+      "title": "Alert rules and their state",
+      "description": "The four rules from monitoring/grafana/setup_alerts.py. Firing = the team has been e-mailed. Normal = the condition is not met.",
+      "gridPos": {
+        "x": 0,
+        "y": 85,
+        "w": 24,
+        "h": 7
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {
+        "viewMode": "list",
+        "groupMode": "default",
+        "groupBy": [],
+        "maxItems": 20,
+        "sortOrder": 1,
+        "dashboardAlerts": false,
+        "alertName": "",
+        "alertInstanceLabelFilter": "",
+        "folder": {
+          "uid": "climate-mlops-alerts",
+          "title": "Climate MLOps alerts"
+        },
+        "stateFilter": {
+          "firing": true,
+          "pending": true,
+          "noData": true,
+          "normal": true,
+          "error": true
+        }
+      }
+    },
+    {
+      "id": 37,
       "type": "text",
       "title": "How this page fits the MLOps pipeline",
       "description": "",
       "gridPos": {
         "x": 0,
-        "y": 84,
+        "y": 92,
         "w": 24,
         "h": 6
       },

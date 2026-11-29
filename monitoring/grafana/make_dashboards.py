@@ -18,6 +18,7 @@ Layout: six sections, each under a heading that says what it answers.
      score per input
   5. Retraining: is it needed, what the trigger did last, new versions it produced
   6. Cloud only: predictions by scenario and the live record feed
+  7. Cloud only: the alert rules and whether each is firing
 A model filter and links to the registry, CI and the API sit at the top; vertical marks on
 the graphs show API restarts (deploys) and drift checks.
 Titles are kept short enough to be read in full (checked when the files are built).
@@ -382,6 +383,18 @@ def build(cloud):
         p["options"] = {"showTime": True, "wrapLogMessage": False, "prettifyLogMessage": False,
                         "enableLogDetails": True, "sortOrder": "Descending", "dedupStrategy": "none"}
         y += 17
+        row(b, "7 · Alerts: what would e-mail the team right now?", y)
+        p = b.add("alertlist", "Alert rules and their state", 0, y + 1, 24, 7, description=(
+            "The four rules from monitoring/grafana/setup_alerts.py. Firing = the team has been "
+            "e-mailed. Normal = the condition is not met."))
+        p["options"] = {"viewMode": "list", "groupMode": "default", "groupBy": [], "maxItems": 20,
+                        "sortOrder": 1, "dashboardAlerts": False, "alertName": "",
+                        "alertInstanceLabelFilter": "",
+                        "folder": {"uid": "climate-mlops-alerts", "title": "Climate MLOps alerts"},
+                        "stateFilter": {"firing": True, "pending": True, "noData": True,
+                                        "normal": True, "error": True}}
+        del p["targets"]
+        y += 8
 
     p = b.add("text", "How this page fits the MLOps pipeline", 0, y, 24, 6)
     where = ("**This is production.** Traffic and model-quality numbers come from the deployed API's "
@@ -445,7 +458,7 @@ def build(cloud):
     return {"uid": "climate-mlops-prod" if cloud else "climate-mlops",
             "title": "Climate MLOps (production)" if cloud else "Climate MLOps",
             "tags": ["climate", "mlops"] + (["production"] if cloud else []),
-            "timezone": "browser", "schemaVersion": 39, "version": 9, "editable": False,
+            "timezone": "browser", "schemaVersion": 39, "version": 10, "editable": False,
             "graphTooltip": 1, "refresh": "30s" if cloud else "10s",
             "time": {"from": "now-1h" if cloud else "now-30m", "to": "now"},
             "links": [{"title": name, "url": url, "type": "link", "icon": "external link",
