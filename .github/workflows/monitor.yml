@@ -1,0 +1,99 @@
+name: Weekly monitoring
+
+# Step 1 of the retraining loop: check the deployed API for data drift, without
+# anybody starting it. Runs every Monday and can be started by hand (Actions tab ->
+# Weekly monitoring -> Run workflow).
+#
+# It reads the last 1,000 predictions per model that the API on Render sent to
+# Grafana Cloud (Loki), compares them with the training data (Evidently), applies the
+# 30% rule and publishes the result: the dashboard shows it, and DRIFT e-mails the team.
+#
+# The job is red only when something is BROKEN (a token refused, data missing).
+# Drift, or a quiet week with too few predictions, leaves it green: those are results.
+
+on:
+  schedule:
+    - cron: "17 3 * * 1"        # Mondays 03:17 UTC = 08:47 in India
+  workflow_dispatch:
+    inputs:
+      models:
+        description: "Models to check: all, or a list such as m1,m3"
+        default: "all"
+      hours:
+        description: "How many hours back to look (168 = one week)"
+        default: "168"
+      publish:
+        description: "Send results to the dashboard (and e-mail on drift)"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: weekly-monitoring
+  cancel-in-progress: false
+
+jobs:
+  drift:
+    name: Drift check of the deployed API
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      LOKI_URL: ${{ secrets.LOKI_URL }}
+      LOKI_USER: ${{ secrets.LOKI_USER }}
+      LOKI_READ_TOKEN: ${{ secrets.LOKI_READ_TOKEN }}     # may only read
+      LOKI_TOKEN: ${{ secrets.LOKI_TOKEN }}               # may only write
+      RAIN_MODEL_DIR: rain_package                        # rain's grid points (region lookup)
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-monitoring.txt
+
+      - name: Install libraries
+        run: pip install -r requirements-monitoring.txt
+
+      # The comparison needs the training data, which is in DVC storage (DagsHub), not in git.
+      # One file per model; if one cannot be fetched, that model is reported as an error
+      # below and the others are still checked.
+      - name: Fetch the training data to compare against
+        env:
+          DAGSHUB_USER: ${{ secrets.MLFLOW_TRACKING_USERNAME }}
+          DAGSHUB_TOKEN: ${{ secrets.MLFLOW_TRACKING_PASSWORD }}
+        run: |
+          dvc remote modify --local origin auth basic
+          dvc remote modify --local origin user "$DAGSHUB_USER"
+          dvc remote modify --local origin password "$DAGSHUB_TOKEN"
+          for f in data/model_ready/m1_emissions.csv \
+                   data/model_ready/m2_co2_growth.csv \
+                   data/model_ready/m3_india_temp.csv \
+                   reports/monitoring/rain/reference_dataset.parquet; do
+            dvc pull "$f" || echo "::warning::could not fetch $f from DVC storage"
+          done
+          ls -l data/model_ready reports/monitoring/rain/reference_dataset.parquet || true
+
+      - name: Run the drift check for every model
+        env:
+          IN_MODELS: ${{ github.event.inputs.models || 'all' }}
+          IN_HOURS: ${{ github.event.inputs.hours || '168' }}
+          IN_PUBLISH: ${{ github.event.inputs.publish }}
+        run: |
+          PUBLISH="--publish"
+          if [ "$IN_PUBLISH" = "false" ]; then PUBLISH=""; fi
+          python src/monitoring/weekly_monitor.py --models "$IN_MODELS" --hours "$IN_HOURS" \
+            --out-dir monitor_out $PUBLISH
+
+      - name: Keep the reports (Evidently pages and the summary)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: drift-reports
+          path: monitor_out
+          if-no-files-found: ignore
+          retention-days: 30

@@ -79,6 +79,13 @@ DRIFT_SHARE_THRESHOLD = 0.30      # our judgment call, see the docstring
 # the training data exactly, and at 200 that mismatch is as large as Evidently's per-column limit.
 DEFAULT_WINDOW = 1000             # last N predictions checked
 MIN_ROWS = 500                    # the check refuses fewer (override with --min-rows: marked unreliable)
+# A model file may set its own, larger MIN_ROWS. Rain does (1,000): in its 20-batch table one
+# normal batch of 500 was still called DRIFT at the 30% rule, and none at 1,000.
+
+
+def min_rows_for(spec):
+    """The fewest predictions this model's drift verdict can be trusted on."""
+    return int(getattr(spec, "MIN_ROWS", None) or MIN_ROWS)
 SEED = 42                         # the matched reference is a random sample: same seed, same sample
 OUT_DIR = Path("reports/monitoring")
 
@@ -199,13 +206,16 @@ def matched_reference(reference, current, group_cols, size=None, seed=SEED):
             {g: int(n) for g, n in seen.items()}, unseen)
 
 
-def check(key, log_file=None, scenario=None, last=DEFAULT_WINDOW, min_rows=MIN_ROWS,
+def check(key, log_file=None, scenario=None, last=DEFAULT_WINDOW, min_rows=None,
           threshold=DRIFT_SHARE_THRESHOLD, out_dir=OUT_DIR, by_group=False,
           source="file", env="render", hours=24):
     spec = model_specs.get(key)
     columns = list(spec.MONITORED_COLUMNS)
     group_cols = list(getattr(spec, "GROUP_COLUMNS", None) or [])
     log_file = Path(log_file) if log_file else log_path()
+    reliable_rows = min_rows_for(spec)            # 500, or the model's own (rain: 1,000)
+    if min_rows is None:                          # not given: refuse anything below that
+        min_rows = reliable_rows
 
     window_records = None
     if source == "loki":
@@ -285,9 +295,10 @@ def check(key, log_file=None, scenario=None, last=DEFAULT_WINDOW, min_rows=MIN_R
         "threshold": threshold,
         "drift_detected": detected,
         "drift_detected_num": 1 if detected else 0,      # a number, for Grafana panels
-        "window_reliable": bool(len(current) >= MIN_ROWS),
-        "window_note": ("" if len(current) >= MIN_ROWS else
-                        f"only {len(current)} predictions: below the {MIN_ROWS} at which we measured "
+        "window_reliable": bool(len(current) >= reliable_rows),
+        "min_rows_reliable": reliable_rows,
+        "window_note": ("" if len(current) >= reliable_rows else
+                        f"only {len(current)} predictions: below the {reliable_rows} at which we measured "
                         f"no false alarms, so a DRIFT verdict here may be sampling noise"),
         "columns": summary["columns"],
         "report_html": str(html),
@@ -353,7 +364,8 @@ def main(argv=None):
     p.add_argument("--log", help="prediction log (default PREDICTION_LOG_PATH or logs/predictions.jsonl)")
     p.add_argument("--scenario", help="only predictions sent with this scenario label (e.g. drift)")
     p.add_argument("--last", type=int, default=DEFAULT_WINDOW, help="check the last N predictions (0 = all)")
-    p.add_argument("--min-rows", type=int, default=MIN_ROWS)
+    p.add_argument("--min-rows", type=int, default=None,
+                   help="refuse fewer predictions than this (default: 500, or the model's own MIN_ROWS)")
     p.add_argument("--threshold", type=float, default=DRIFT_SHARE_THRESHOLD)
     p.add_argument("--out-dir", default=str(OUT_DIR))
     p.add_argument("--source", choices=["file", "loki"], default="file",

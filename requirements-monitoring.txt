@@ -1,0 +1,10 @@
+# What the scheduled drift check needs (.github/workflows/monitor.yml).
+# Kept apart from requirements-api.txt: Evidently and DVC are not in the API image.
+# Versions are the ones in requirements-312.lock.txt.
+numpy==2.0.2
+pandas==2.3.3
+scipy==1.13.1
+scikit-learn==1.6.1
+pyarrow==20.0.0
+evidently==0.7.23
+dvc==3.67.1
