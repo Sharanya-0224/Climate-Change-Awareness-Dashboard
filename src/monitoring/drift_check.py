@@ -19,6 +19,16 @@ How it works
      lower bar because every watched column is a direct model input, so even a few
      drifting means the model is being used outside what it learned.
 
+Where the recent predictions come from
+  --source file (default)  the local logs/predictions.jsonl (laptop / docker compose)
+  --source loki            the records the DEPLOYED API on Render sent to Grafana Cloud.
+                           Render keeps no file, so this is how production is checked.
+                           Needs LOKI_URL, LOKI_USER and LOKI_READ_TOKEN (read-only token).
+                           The exact window judged is saved as window_<time>.jsonl, because
+                           Loki deletes records after 14 days.
+  --publish                also send the RESULT to Loki, where the shared Grafana Cloud
+                           dashboard reads it (needs LOKI_TOKEN, a write token).
+
 Writes
   reports/monitoring/<model>/drift_<date>T<time>.html   Evidently's full report (open in a browser)
   reports/monitoring/<model>/drift_latest.json          the summary; the API's /metrics reads it
@@ -55,7 +65,7 @@ if str(SRC) not in sys.path:
 
 from monitoring import models as model_specs                       # noqa: E402
 from monitoring.logging_setup import get_logger, setup_logging    # noqa: E402
-from monitoring.prediction_log import log_path, read_predictions  # noqa: E402
+from monitoring.prediction_log import log_path, read_predictions, records_to_table  # noqa: E402
 
 DRIFT_SHARE_THRESHOLD = 0.30      # our judgment call, see the docstring
 DEFAULT_WINDOW = 200              # last N predictions checked (judgment call)
@@ -181,13 +191,23 @@ def matched_reference(reference, current, group_cols, size=None, seed=SEED):
 
 
 def check(key, log_file=None, scenario=None, last=DEFAULT_WINDOW, min_rows=MIN_ROWS,
-          threshold=DRIFT_SHARE_THRESHOLD, out_dir=OUT_DIR, by_group=False):
+          threshold=DRIFT_SHARE_THRESHOLD, out_dir=OUT_DIR, by_group=False,
+          source="file", env="render", hours=24):
     spec = model_specs.get(key)
     columns = list(spec.MONITORED_COLUMNS)
     group_cols = list(getattr(spec, "GROUP_COLUMNS", None) or [])
     log_file = Path(log_file) if log_file else log_path()
 
-    current_all = read_predictions(log_file, model=key, scenario=scenario, last=last)
+    window_records = None
+    if source == "loki":
+        # production: the records the deployed API sent to Loki (Render keeps no file)
+        from monitoring import loki
+        window_records = loki.fetch(kind="prediction", model=key, env=env, hours=hours,
+                                    limit=max(last or 1000, 1000))
+        current_all = records_to_table(window_records, model=key, scenario=scenario, last=last)
+        log_file = f"Loki (env={env}, last {hours:g} h)"
+    else:
+        current_all = read_predictions(log_file, model=key, scenario=scenario, last=last)
     if current_all.empty:
         raise SystemExit(f"no '{key}' predictions in {log_file}"
                          + (f" with scenario '{scenario}'" if scenario else "")
@@ -255,13 +275,22 @@ def check(key, log_file=None, scenario=None, last=DEFAULT_WINDOW, min_rows=MIN_R
         "drift_share": round(summary["drift_share"], 4),
         "threshold": threshold,
         "drift_detected": detected,
+        "drift_detected_num": 1 if detected else 0,      # a number, for Grafana panels
         "columns": summary["columns"],
         "report_html": str(html),
+        "source": str(log_file),
         "method": "Evidently DataDriftPreset (per-column tests chosen by Evidently)",
         "evidently_version": evidently_version,
     }
     if grouping:
         result["grouping"] = grouping
+    if window_records is not None:
+        # Loki deletes records after 14 days: keep the exact window this check judged
+        kept = [r for r in window_records if r.get("status") == "ok"
+                and (not scenario or r.get("scenario") == scenario)][-(last or len(window_records)):]
+        window_file = folder / f"window_{now.strftime('%Y-%m-%dT%H%M%S')}.jsonl"
+        window_file.write_text("".join(json.dumps(r, separators=(",", ":")) + "\n" for r in kept))
+        result["window_file"] = str(window_file)
     (folder / "drift_latest.json").write_text(json.dumps(result, indent=2))
 
     history = folder / "drift_history.csv"
@@ -273,6 +302,18 @@ def check(key, log_file=None, scenario=None, last=DEFAULT_WINDOW, min_rows=MIN_R
         f.write(f"{result['checked_at']},{len(current)},{summary['drifted_columns']},{len(columns)},"
                 f"{result['drift_share']},{detected},{'|'.join(versions)},{html}\n")
     return result
+
+
+def publish(result, env):
+    """Send the drift result to Loki (kind="drift"). Grafana Cloud reads it from there:
+    the result survives API restarts and every check stays visible for 14 days."""
+    from monitoring import loki
+    if not loki.sending_enabled():
+        return "NOT PUBLISHED: set LOKI_URL, LOKI_USER and LOKI_TOKEN (write token) first"
+    loki.send_drift_result(result, env)
+    if loki.flush(15) and loki.stats["failed_batches"] == 0:
+        return f"published to Grafana Cloud (Loki, env={env}, kind=drift)"
+    return "NOT PUBLISHED: Loki did not accept the result (see the warning above)"
 
 
 def _check_each_group(reference, current, columns, group_cols, min_rows, threshold):
@@ -301,18 +342,27 @@ def main(argv=None):
     p.add_argument("--min-rows", type=int, default=MIN_ROWS)
     p.add_argument("--threshold", type=float, default=DRIFT_SHARE_THRESHOLD)
     p.add_argument("--out-dir", default=str(OUT_DIR))
+    p.add_argument("--source", choices=["file", "loki"], default="file",
+                   help="file = the local prediction log; loki = records the deployed API sent to "
+                        "Grafana Cloud (needs LOKI_URL, LOKI_USER, LOKI_READ_TOKEN)")
+    p.add_argument("--env", default="render", help="with --source loki: which API (render or local)")
+    p.add_argument("--hours", type=float, default=24, help="with --source loki: how far back to look")
+    p.add_argument("--publish", action="store_true",
+                   help="also send the result to Loki, so the shared Grafana Cloud dashboard shows it "
+                        "(needs LOKI_TOKEN, a write token)")
     p.add_argument("--by-group", action="store_true",
                    help="grouped models only: also test each group with enough predictions")
     a = p.parse_args(argv)
     setup_logging()
     try:
         r = check(a.model, a.log, a.scenario, a.last or None, a.min_rows, a.threshold, a.out_dir,
-                  a.by_group)
+                  a.by_group, a.source, a.env, a.hours)
     except SystemExit as e:
         print(f"DRIFT CHECK NOT RUN: {e}")
         return 2
 
     print(f"\n{a.model}: {r['rows_current']} recent predictions vs {r['rows_reference']} training rows")
+    print(f"source: {r['source']}")
     for col, c in r["columns"].items():
         mark = {True: "DRIFTED", False: "ok", None: "?"}[c["drifted"]]
         score = "" if c["score"] is None else f"  score {c['score']:.4f}"
@@ -331,6 +381,8 @@ def main(argv=None):
                   + (f"  share {res['drift_share']:.2f}" if 'drift_share' in res else ""))
     print("RESULT: DRIFT DETECTED" if r["drift_detected"] else "RESULT: no drift")
     print(f"report: {r['report_html']}")
+    if a.publish:
+        print(publish(r, a.env if a.source == "loki" else "local"))
     return 1 if r["drift_detected"] else 0
 
 

@@ -139,3 +139,21 @@ def test_fetch_needs_the_read_token(monkeypatch):
     monkeypatch.delenv("LOKI_READ_TOKEN", raising=False)
     with pytest.raises(SystemExit, match="LOKI_READ_TOKEN"):
         loki.fetch()
+
+
+def test_drift_result_is_published_under_the_api_it_judged(fake):
+    from monitoring import drift_check
+    result = {"model": "m3", "drift_share": 0.875, "drift_detected": True, "drift_detected_num": 1,
+              "checked_at_unix": 1795933935.0}
+    assert drift_check.publish(result, "render").startswith("published")
+    labels, _, line = fake.stored[-1]
+    assert labels == {"app": "climate-api", "env": "render", "kind": "drift", "model": "m3"}
+    assert json.loads(line)["drift_share"] == 0.875
+
+
+def test_publish_says_so_when_it_cannot(monkeypatch, fake):
+    from monitoring import drift_check
+    fake.status = 401
+    assert drift_check.publish({"model": "m3"}, "render").startswith("NOT PUBLISHED")
+    monkeypatch.delenv("LOKI_TOKEN")
+    assert "LOKI_TOKEN" in drift_check.publish({"model": "m3"}, "render")

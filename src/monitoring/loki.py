@@ -90,9 +90,11 @@ def send_prediction(record):
                      "model": str(record.get("model"))}, record)
 
 
-def send_drift_result(result):
-    """Queue one drift-check summary (used by drift_check.py)."""
-    return _enqueue({"app": APP, "env": environment(), "kind": "drift",
+def send_drift_result(result, env):
+    """Queue one drift-check summary, labelled with the API it judged (env), so the
+    shared Grafana dashboard can show it. Used by drift_check.py --publish, which runs
+    on the laptop and therefore needs LOKI_TOKEN (a write token) there too."""
+    return _enqueue({"app": APP, "env": env, "kind": "drift",
                      "model": str(result.get("model"))}, result)
 
 
