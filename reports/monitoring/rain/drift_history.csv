@@ -1,0 +1,3 @@
+checked_at,rows_current,drifted_columns,monitored_columns,drift_share,drift_detected,model_versions_seen,report_html
+2026-11-29T14:56:04Z,1000,0,8,0.0,False,1,reports/monitoring/rain/drift_2026-11-29T145604.html
+2026-11-29T14:57:04Z,1000,8,8,1.0,True,1,reports/monitoring/rain/drift_2026-11-29T145704.html

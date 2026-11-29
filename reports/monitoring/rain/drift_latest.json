@@ -1,0 +1,158 @@
+{
+  "model": "rain",
+  "checked_at": "2026-11-29T14:57:04Z",
+  "checked_at_unix": 1795964226.7686872,
+  "model_versions_seen": [
+    "1"
+  ],
+  "rows_current": 1000,
+  "rows_reference": 5000,
+  "window": "last 1000 predictions",
+  "scenario_filter": "drift",
+  "scenarios_in_window": {
+    "drift": 1000
+  },
+  "monitored_columns": [
+    "rain_z_t",
+    "rain_z_roll3",
+    "rain_z_roll6",
+    "nino34_t",
+    "nino34_mean3",
+    "nino34_chg3",
+    "dmi_t",
+    "dmi_mean3"
+  ],
+  "drifted_columns": 8,
+  "drift_share": 1.0,
+  "threshold": 0.3,
+  "drift_detected": true,
+  "drift_detected_num": 1,
+  "window_reliable": true,
+  "window_note": "",
+  "columns": {
+    "rain_z_t": {
+      "score": 0.11836381013870552,
+      "drifted": true,
+      "method": "Wasserstein distance (normed)",
+      "threshold": 0.1
+    },
+    "rain_z_roll3": {
+      "score": 0.13076017168553933,
+      "drifted": true,
+      "method": "Wasserstein distance (normed)",
+      "threshold": 0.1
+    },
+    "rain_z_roll6": {
+      "score": 0.1427423586142205,
+      "drifted": true,
+      "method": "Wasserstein distance (normed)",
+      "threshold": 0.1
+    },
+    "nino34_t": {
+      "score": 0.782413359372254,
+      "drifted": true,
+      "method": "Wasserstein distance (normed)",
+      "threshold": 0.1
+    },
+    "nino34_mean3": {
+      "score": 0.3635877980961505,
+      "drifted": true,
+      "method": "Wasserstein distance (normed)",
+      "threshold": 0.1
+    },
+    "nino34_chg3": {
+      "score": 1.4724262198678673,
+      "drifted": true,
+      "method": "Wasserstein distance (normed)",
+      "threshold": 0.1
+    },
+    "dmi_t": {
+      "score": 1.4963900515213284,
+      "drifted": true,
+      "method": "Wasserstein distance (normed)",
+      "threshold": 0.1
+    },
+    "dmi_mean3": {
+      "score": 1.4572708987569885,
+      "drifted": true,
+      "method": "Wasserstein distance (normed)",
+      "threshold": 0.1
+    }
+  },
+  "report_html": "reports/monitoring/rain/drift_2026-11-29T145704.html",
+  "source": "logs/predictions.jsonl",
+  "method": "Evidently DataDriftPreset (per-column tests chosen by Evidently)",
+  "evidently_version": "0.7.23",
+  "grouping": {
+    "columns": [
+      "region",
+      "season"
+    ],
+    "method": "matched reference (same group proportions)",
+    "groups_in_window": {
+      "northwest | pre_monsoon": 142,
+      "central | pre_monsoon": 130,
+      "central | winter": 91,
+      "northwest | monsoon": 90,
+      "northwest | winter": 89,
+      "central | monsoon": 85,
+      "east_northeast | pre_monsoon": 81,
+      "south_peninsula | pre_monsoon": 74,
+      "south_peninsula | winter": 58,
+      "south_peninsula | monsoon": 55,
+      "east_northeast | winter": 53,
+      "east_northeast | monsoon": 52
+    },
+    "unseen_groups": {},
+    "by_group": {
+      "northwest | pre_monsoon": {
+        "rows_current": 142,
+        "result": "too few to test (need 500)"
+      },
+      "central | pre_monsoon": {
+        "rows_current": 130,
+        "result": "too few to test (need 500)"
+      },
+      "central | winter": {
+        "rows_current": 91,
+        "result": "too few to test (need 500)"
+      },
+      "northwest | monsoon": {
+        "rows_current": 90,
+        "result": "too few to test (need 500)"
+      },
+      "northwest | winter": {
+        "rows_current": 89,
+        "result": "too few to test (need 500)"
+      },
+      "central | monsoon": {
+        "rows_current": 85,
+        "result": "too few to test (need 500)"
+      },
+      "east_northeast | pre_monsoon": {
+        "rows_current": 81,
+        "result": "too few to test (need 500)"
+      },
+      "south_peninsula | pre_monsoon": {
+        "rows_current": 74,
+        "result": "too few to test (need 500)"
+      },
+      "south_peninsula | winter": {
+        "rows_current": 58,
+        "result": "too few to test (need 500)"
+      },
+      "south_peninsula | monsoon": {
+        "rows_current": 55,
+        "result": "too few to test (need 500)"
+      },
+      "east_northeast | winter": {
+        "rows_current": 53,
+        "result": "too few to test (need 500)"
+      },
+      "east_northeast | monsoon": {
+        "rows_current": 52,
+        "result": "too few to test (need 500)"
+      }
+    }
+  }
+}
