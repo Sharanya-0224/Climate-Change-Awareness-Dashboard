@@ -252,3 +252,36 @@ def test_metrics_show_retraining_decisions_and_rows_checked(tmp_path, monkeypatc
     assert 'retraining_needed{model="m3"} 1.0' in text                 # the last decision
     assert 'retrain_last_action{model="m3"} 1.0' in text               # 1 = dry run
     assert 'retrain_runs_total{model="m3"} 1.0' in text                # one real retrain so far
+
+
+def test_request_counters_exist_at_zero_before_any_request():
+    """So the first requests after a restart are seen as growth from 0."""
+    pytest.importorskip("prometheus_client")
+    from prometheus_client import REGISTRY
+    from monitoring import metrics
+    for endpoint, model in metrics.ENDPOINT_MODEL.items():
+        if model == "none":
+            continue                  # /health: counted only once it has been visited
+        value = REGISTRY.get_sample_value(
+            "api_requests_total", {"model": model, "endpoint": endpoint, "status": "200"})
+        assert value is not None, endpoint                         # every model endpoint has a counter
+
+
+def test_rain_quality_comes_from_its_registry_tag_and_package(tmp_path, monkeypatch):
+    """Exactly what versions.json holds for rain on our deployment: nothing in 'quality',
+    but the tag says 9/9 and the package says which years it was trained on."""
+    pytest.importorskip("prometheus_client")
+    from monitoring import metrics
+    monkeypatch.setenv("MODEL_DIR", str(tmp_path))
+    monkeypatch.setenv("RAIN_MODEL_DIR", str(tmp_path / "rain"))
+    (tmp_path / "rain").mkdir()
+    (tmp_path / "rain" / "metadata.json").write_text(json.dumps({"training_years": "1901-2002"}))
+    (tmp_path / "versions.json").write_text(json.dumps({
+        "rain_v2_3month_lgbm": {"version": "2", "gates": "9/9", "quality": {
+            "gates_passed": 0, "gates_total": 0, "champion": None, "years": None}},
+        "m2_co2_growth": {"version": "2", "gates": "all passed", "quality": {}}}))   # nothing to show
+    text = metrics.metrics_response()[0].decode()
+    assert 'model_gates_passed{model="rain"} 9.0' in text and 'model_gates_total{model="rain"} 9.0' in text
+    assert 'model_training_info{champion="unknown",model="rain",years="1901-2002"} 1.0' in text
+    assert 'model_exam_skill_pct{model="rain"}' not in text          # not invented
+    assert 'model_gates_passed{model="m2"}' not in text

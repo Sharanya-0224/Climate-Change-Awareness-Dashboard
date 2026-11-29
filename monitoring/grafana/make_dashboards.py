@@ -80,7 +80,7 @@ def model_colors():
             for m, c in MODEL_COLORS.items()]
 
 
-def tile(b, title, x, target, unit="short", steps=None, description="", decimals=None, mappings=None,
+def tile(b, title, x, target, unit="none", steps=None, description="", decimals=None, mappings=None,
          name=None, w=3, y=0, h=3, color_mode="background", text_mode="value"):
     p = b.add("stat", title, x, y, w, h, [target], description)
     d = p["fieldConfig"]["defaults"]
@@ -98,17 +98,17 @@ def tile(b, title, x, target, unit="short", steps=None, description="", decimals
 
 
 def graph(b, title, x, y, w, h, targets, unit="short", description="", limit=None, by_model=True,
-          points=False, stacked=False, bars=False, decimals=None):
+          points=False, stacked=False, bars=False, decimals=None, join_gaps=False):
     p = b.add("timeseries", title, x, y, w, h, targets, description)
     custom = {"lineWidth": 2, "fillOpacity": 12, "showPoints": "always" if points else "never",
-              "spanNulls": True, "pointSize": 7}
+              "spanNulls": join_gaps, "pointSize": 7}     # a gap (API restart) stays a gap
     if bars:
         custom.update(drawStyle="bars", fillOpacity=70, lineWidth=0)
     if stacked:
         custom["stacking"] = {"mode": "normal", "group": "A"}
     d = p["fieldConfig"]["defaults"]
     d.update(unit=unit, custom=custom)
-    if unit in ("reqpm", "percentunit", "bytes"):
+    if unit in ("reqpm", "percentunit", "bytes") or bars:
         d["min"] = 0
     if decimals is not None:
         d["decimals"] = decimals
@@ -324,7 +324,7 @@ def build(cloud):
          description="Drift checks are run with drift_check.py; this is the newest one per model.")
 
     p = graph(b, "Drift share over time (red zone = drift)", 0, 52, 12, 9,
-              [drift("drift_share", "drift_share")], unit="percentunit", limit=DRIFT_LIMIT,
+              [drift("drift_share", "drift_share")], unit="percentunit", limit=DRIFT_LIMIT, join_gaps=True,
               description="The result of each drift check, held until the next one. Above the red "
                           "line (30%) the model counts as drifted.")
     p["fieldConfig"]["defaults"]["custom"]["lineInterpolation"] = "stepAfter"
@@ -445,7 +445,7 @@ def build(cloud):
     return {"uid": "climate-mlops-prod" if cloud else "climate-mlops",
             "title": "Climate MLOps (production)" if cloud else "Climate MLOps",
             "tags": ["climate", "mlops"] + (["production"] if cloud else []),
-            "timezone": "browser", "schemaVersion": 39, "version": 8, "editable": False,
+            "timezone": "browser", "schemaVersion": 39, "version": 9, "editable": False,
             "graphTooltip": 1, "refresh": "30s" if cloud else "10s",
             "time": {"from": "now-1h" if cloud else "now-30m", "to": "now"},
             "links": [{"title": name, "url": url, "type": "link", "icon": "external link",

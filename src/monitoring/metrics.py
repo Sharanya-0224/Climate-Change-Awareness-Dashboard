@@ -99,6 +99,15 @@ _recent = {}                     # model key -> its last PREDICTION_WINDOW predi
 _recent_lock = threading.Lock()
 
 
+# Create every prediction endpoint's counter at 0 when the API starts. Without this a counter
+# first appears with its first requests already counted, and Prometheus cannot see growth
+# from "nothing": the first burst after a restart was missing from "requests in the last hour".
+for _endpoint, _model in ENDPOINT_MODEL.items():
+    if _model != "none":
+        REQUESTS.labels(model=_model, endpoint=_endpoint, status="200")
+        LATENCY.labels(model=_model, endpoint=_endpoint)
+
+
 def endpoint_label(path):
     """The address as a label: known addresses as they are, anything else 'other'."""
     return path if path in ENDPOINT_MODEL else "other"
@@ -174,16 +183,34 @@ def read_retraining_log():
 
 def read_model_quality():
     """{model key: quality dict} from model_store/versions.json (see download_models.py).
-    The key is the first part of the registered name: m1_country_emissions -> m1."""
+    The key is the first part of the registered name: m1_country_emissions -> m1.
+
+    The rain model records its results differently from the climate models, so two
+    things are filled in from where rain does keep them:
+      - gates: its registry tag reads "9/9" (passed/total), saved as "gates" in versions.json;
+      - training years: "training_years" in the rain package's metadata.json.
+    Its exam skill and model type are left empty until we agree which numbers to show."""
+    import re
     path = Path(os.getenv("MODEL_DIR", "model_store")) / "versions.json"
     out = {}
     if not path.exists():
         return out
     try:
         for name, entry in json.loads(path.read_text()).items():
-            quality = entry.get("quality") or {}
-            if quality:
-                out[name.split("_")[0]] = quality
+            key = name.split("_")[0]
+            quality = {k: v for k, v in (entry.get("quality") or {}).items() if v is not None}
+            if not quality.get("gates_total"):
+                counted = re.fullmatch(r"\s*(\d+)\s*/\s*(\d+)\s*", str(entry.get("gates", "")))
+                if counted:
+                    quality["gates_passed"], quality["gates_total"] = int(counted[1]), int(counted[2])
+            if key == "rain" and not quality.get("years"):
+                meta = Path(os.getenv("RAIN_MODEL_DIR", "rain_package")) / "metadata.json"
+                if meta.exists():
+                    years = json.loads(meta.read_text()).get("training_years")
+                    if years:
+                        quality["years"] = str(years)
+            if quality.get("gates_total") or len(quality) > 2:
+                out[key] = quality
     except Exception as e:
         log.warning("could not read %s: %s", path, e)
     return out
