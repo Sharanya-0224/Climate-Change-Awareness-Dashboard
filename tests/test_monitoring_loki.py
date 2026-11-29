@@ -165,3 +165,14 @@ def test_publish_says_so_when_it_cannot(monkeypatch, fake):
     assert drift_check.publish({"model": "m3"}, "render").startswith("NOT PUBLISHED")
     monkeypatch.delenv("LOKI_TOKEN")
     assert "LOKI_TOKEN" in drift_check.publish({"model": "m3"}, "render")
+
+
+def test_retraining_decision_is_published_with_numbers_for_the_dashboard(fake):
+    from monitoring import retrain_trigger
+    row = {"ts": "t", "model": "m3", "trigger": "drift", "drift_share": 0.625, "drift_detected": True,
+           "retraining_needed": 1, "action": "dry_run", "note": "would retrain; nothing was run"}
+    assert retrain_trigger.publish(row, "render").startswith("published")
+    labels, _, line = fake.stored[-1]
+    assert labels == {"app": "climate-api", "env": "render", "kind": "retrain", "model": "m3"}
+    sent = json.loads(line)
+    assert sent["retraining_needed"] == 1 and sent["action_num"] == 1 and sent["retrained_num"] == 0

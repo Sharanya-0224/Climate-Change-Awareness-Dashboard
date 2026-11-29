@@ -98,6 +98,11 @@ def send_drift_result(result, env):
                      "model": str(result.get("model"))}, result)
 
 
+def send_event(kind, env, model, record):
+    """Queue any other monitoring record (for example kind="retrain": a retraining decision)."""
+    return _enqueue({"app": APP, "env": env, "kind": kind, "model": str(model)}, record)
+
+
 def send_drift_columns(result, env):
     """One small record per watched column (kind="drift_column"), so Grafana can show
     which inputs drifted: {"model", "column", "score", "threshold", "drifted_num"}."""
