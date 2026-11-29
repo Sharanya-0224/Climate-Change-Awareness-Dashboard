@@ -19,7 +19,8 @@ Functions for main.py
 Rules
   - Run time uses ONLY the package folder (env RAIN_MODEL_DIR, default "rain_package").
     No internet, no MLflow, no DVC, nothing from data/ or precipitation/.
-  - Imports only: lightgbm, numpy, pandas, fastapi, pydantic, standard library. Python 3.9 compatible.
+  - Imports only: lightgbm, numpy, pandas, fastapi, pydantic, standard library (+ shared monitoring).
+    Python 3.9 compatible.
   - Snapping: nearest of the package grid points. If the nearest point is more than
     0.25 degree away, the place is outside the grid: 422.
   - /forecast serves only the origins in lookup_latest.csv; any other year/month: 422.
@@ -40,29 +41,89 @@ Rules
 import calendar
 import json
 import os
+import re
+import time
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Tuple
 
 import lightgbm as lgb
 import numpy as np
 import pandas as pd
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
+
+try:
+    from monitoring import prediction_log
+except Exception:  # pragma: no cover - allows standalone import without src/ on sys.path
+    prediction_log = None
 
 router = APIRouter(tags=["rain"])
 
 DEFAULT_DIR = "rain_package"
 DEFAULT_NAME = "rain_v2_3month_lgbm"
+MODEL_KEY = "rain"
 MAX_SNAP_DEG = 0.25                 # nearest grid point must be within this distance
 LAST_TESTED_ORIGIN = (2025, 9)      # last origin with an observed target (test ends here)
 SEASONS = {12: "DJF", 1: "DJF", 2: "DJF", 3: "MAM", 4: "MAM", 5: "MAM",
            6: "JJA", 7: "JJA", 8: "JJA", 9: "SON", 10: "SON", 11: "SON"}
+TIME_FEATURES = (
+    "rain_z_t", "rain_z_lag1", "rain_z_roll3", "rain_z_roll6",
+    "nino34_t", "nino34_lag1", "nino34_lag2", "nino34_lag3", "nino34_mean3", "nino34_chg3",
+    "dmi_t", "dmi_lag1", "dmi_lag2", "dmi_lag3", "dmi_mean3",
+)
+_SCENARIO = re.compile(r"^[a-z0-9_-]{1,32}$")
 
 _STATE: Dict[str, Any] = {"loaded": False, "error": "not loaded yet"}
 
 
 class RainNotLoaded(RuntimeError):
     pass
+
+
+# ---------------------------------------------------------------- monitoring helpers
+def _scenario(request: Optional[Request]) -> Optional[str]:
+    """Read X-Scenario header (normal / drift) using the same rule as main.py."""
+    if request is None:
+        return None
+    value = (request.headers.get("x-scenario") or "").strip().lower()
+    return value if _SCENARIO.match(value) else None
+
+
+def _rain_flags(result: Dict[str, Any]) -> Dict[str, bool]:
+    """Extract boolean warning flags for prediction_log and Prometheus."""
+    flags = {
+        "clipped_at_zero": bool(result["clipped_at_zero"]),
+        "low_skill": not bool(result["has_skill"]),
+    }
+    if result.get("beyond_test_period") is not None:
+        flags["beyond_test_period"] = bool(result["beyond_test_period"])
+    return flags
+
+
+def _log_rain(
+    endpoint: str,
+    inputs: Dict[str, Any],
+    output: Optional[float],
+    flags: Dict[str, bool],
+    start: float,
+    request: Optional[Request],
+    status: str = "ok",
+) -> None:
+    """Write one rain prediction line to the shared prediction log (never raises)."""
+    if prediction_log is None:
+        return
+    info = rain_status()
+    prediction_log.log_prediction(
+        model=MODEL_KEY,
+        version=info["version"],
+        endpoint=endpoint,
+        inputs=inputs,
+        output=output,
+        flags=flags,
+        latency_ms=(time.perf_counter() - start) * 1000.0,
+        status=status,
+        scenario=_scenario(request),
+    )
 
 
 # ---------------------------------------------------------------- loading
@@ -120,9 +181,11 @@ def rain_smoke() -> float:
         raise ValueError("smoke prediction is not finite")
     return float(value)
 
+
 def cell_id(lat: float, lon: float) -> str:
     """Friend's 1-degree square of the requested place: centre = floor(value) + 0.5."""
     return f"{np.floor(lat) + 0.5:.1f}_{np.floor(lon) + 0.5:.1f}"
+
 
 # ---------------------------------------------------------------- logic (plain functions)
 def snap(lat: float, lon: float) -> Dict[str, Any]:
@@ -181,7 +244,9 @@ def _result(point: Dict[str, Any], month: int, year: Optional[int], pred_z: floa
     }
 
 
-def forecast(lat: float, lon: float, year: Optional[int] = None, month: Optional[int] = None) -> Dict[str, Any]:
+def _forecast_with_inputs(
+    lat: float, lon: float, year: Optional[int] = None, month: Optional[int] = None
+) -> Tuple[Dict[str, Any], Dict[str, Any]]:
     s = _require()
     if (year is None) != (month is None):
         raise ValueError("give both year and month, or neither")
@@ -194,7 +259,23 @@ def forecast(lat: float, lon: float, year: Optional[int] = None, month: Optional
     point["cell_id"] = cell_id(lat, lon)
     x = s["lookup"].loc[[(point["key"], year, month)], s["features"]]
     pred_z = float(s["booster"].predict(x)[0])
-    return _result(point, month, year, pred_z)
+    result = _result(point, month, year, pred_z)
+    row = x.iloc[0]
+    logged_inputs: Dict[str, Any] = {
+        "lat": float(lat),
+        "lon": float(lon),
+        "year": int(year),
+        "month": int(month),
+    }
+    for col in TIME_FEATURES:
+        if col in row.index:
+            logged_inputs[col] = float(row[col])
+    return result, logged_inputs
+
+
+def forecast(lat: float, lon: float, year: Optional[int] = None, month: Optional[int] = None) -> Dict[str, Any]:
+    result, _ = _forecast_with_inputs(lat, lon, year, month)
+    return result
 
 
 def predict(lat: float, lon: float, month: int, time_features: Dict[str, float]) -> Dict[str, Any]:
@@ -255,17 +336,59 @@ def _call(fn, *args, **kwargs):
 
 
 @router.get("/forecast")
-def forecast_route(lat: float = Query(..., ge=6, le=38), lon: float = Query(..., ge=66, le=100),
-                   year: Optional[int] = Query(None, ge=1901, le=2100),
-                   month: Optional[int] = Query(None, ge=1, le=12)):
-    return _call(forecast, lat, lon, year, month)
+def forecast_route(
+    request: Request,
+    lat: float = Query(..., ge=6, le=38),
+    lon: float = Query(..., ge=66, le=100),
+    year: Optional[int] = Query(None, ge=1901, le=2100),
+    month: Optional[int] = Query(None, ge=1, le=12),
+):
+    start = time.perf_counter()
+    raw_inputs: Dict[str, Any] = {"lat": lat, "lon": lon}
+    if year is not None:
+        raw_inputs["year"] = year
+    if month is not None:
+        raw_inputs["month"] = month
+    try:
+        result, logged_inputs = _forecast_with_inputs(lat, lon, year, month)
+    except RainNotLoaded as e:
+        raise HTTPException(status_code=503, detail=str(e))
+    except (ValueError, KeyError) as e:
+        _log_rain("/rain/forecast", raw_inputs, None, {}, start, request, status="error")
+        raise HTTPException(status_code=422, detail=str(e))
+    _log_rain(
+        "/rain/forecast",
+        logged_inputs,
+        result["pred_z"],
+        _rain_flags(result),
+        start,
+        request,
+    )
+    return result
 
 
 @router.post("/predict")
-def predict_route(req: RainPredictRequest):
-    body = req.model_dump()
+def predict_route(req: RainPredictRequest, request: Request):
+    start = time.perf_counter()
+    logged_inputs = req.model_dump(exclude_none=True)
+    body = dict(logged_inputs)
     lat, lon, month = body.pop("lat"), body.pop("lon"), body.pop("month")
-    return _call(predict, lat, lon, month, body)
+    try:
+        result = predict(lat, lon, month, body)
+    except RainNotLoaded as e:
+        raise HTTPException(status_code=503, detail=str(e))
+    except (ValueError, KeyError) as e:
+        _log_rain("/rain/predict", logged_inputs, None, {}, start, request, status="error")
+        raise HTTPException(status_code=422, detail=str(e))
+    _log_rain(
+        "/rain/predict",
+        logged_inputs,
+        result["pred_z"],
+        _rain_flags(result),
+        start,
+        request,
+    )
+    return result
 
 
 @router.get("/model-info")
