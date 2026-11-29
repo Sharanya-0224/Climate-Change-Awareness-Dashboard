@@ -122,6 +122,22 @@ def hidden_regions(skill_pct, min_skill=MIN_SKILL_PCT):
                  f"skill on hidden regions = {skill_pct:+.2f}%", f"> {min_skill}%")
 
 
+def not_worse_than_champion(candidate, candidate_skill, champion, champion_skill):
+    """Retraining only: on the re-run exams (which now include the new years), the recipe
+    being registered must score at least as well as the recipe of the model serving today.
+    Both numbers come from the SAME exams in the SAME training run, so this is a fair
+    comparison. Same recipe = equal by definition: 'same proven recipe, newer data'."""
+    if champion_skill is None:
+        return _gate("not_worse_than_champion", False,
+                     f"the serving champion's recipe '{champion}' is not in the re-run exams, "
+                     f"so it cannot be compared", ">= champion")
+    return _gate("not_worse_than_champion", candidate_skill >= champion_skill,
+                 f"'{candidate}' average exam skill {candidate_skill:+.2f}% vs serving recipe "
+                 f"'{champion}' {champion_skill:+.2f}%"
+                 + (" (same recipe, newer data)" if candidate == champion else ""),
+                 f">= {champion_skill:+.2f}%")
+
+
 # ---------------------------------------------------------------- reporting
 def report(gates):
     """Print a table and return (all_passed, DataFrame)."""
