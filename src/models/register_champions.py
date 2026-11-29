@@ -11,8 +11,14 @@ Model 3 (CO2 -> India temperature):
   3. Retrain it on ALL years. The exams were trained only up to 2010 so the test was
      honest; the production model should learn from every year we have.
   4. Run the quality gates (src/quality/gates.py).
-  5. If every gate passes: log the model to MLflow, register it in the Model Registry
-     under a fixed name, and point the alias "champion" at this version.
+  5. If a champion is already serving: compare with it (src/models/champion_compare.py).
+     That adds one more gate, not_worse_than_champion, and a report card of the serving
+     champion on years it never saw.
+  6. If every gate passes: log the model to MLflow and register it under a fixed name.
+       - first version ever of that model: it gets the alias "champion";
+       - otherwise it gets the alias "challenger" and WAITS. This script never moves
+         "champion" once one exists: a person approves with src/models/promotion.py
+         (or the Promote workflow), and the registry records who and when.
      If any gate fails: log the gate results and stop with an error (nothing is registered).
 
 Registry names (what the API will load):
@@ -47,6 +53,8 @@ from climate_models.m3_model import M3Model, MODELS as M3_MODELS, INPUT_COLS, TA
 from climate_models import m1_model as m1
 from quality import gates as G
 import train_m2_co2 as m2             # reuses Model 2's model definitions, nothing is retrained there
+import champion_compare
+import promotion
 
 REGISTRY_DIR = Path("reports/registry")
 REGISTERED_NAMES = {"m1": "m1_country_emissions", "m2": "m2_co2_growth", "m3": "m3_india_temperature"}
@@ -195,7 +203,26 @@ def prepare_m3():
 
 
 # ====================================================================== register
-def register(key, model, checks, info):
+def compare_with_serving(key, client):
+    """None if this model has no champion yet; otherwise the comparison with the champion
+    serving today (report card + recipe comparison), see champion_compare.py."""
+    name = REGISTERED_NAMES[key]
+    if promotion.version_with_alias(client, name, promotion.CHAMPION) is None:
+        # "no champion" must mean a brand-new model. If versions exist but none is champion,
+        # something is wrong in the registry: stop, never crown a version by accident.
+        try:
+            existing = list(client.search_model_versions(f"name='{name}'"))
+        except Exception as e:
+            raise SystemExit(f"{name}: no champion alias found and the versions could not be listed "
+                             f"({e.__class__.__name__}). Not registering: check the registry first.")
+        if existing:
+            raise SystemExit(f"{name} has {len(existing)} version(s) but none is champion. Not registering: "
+                             f"set the champion alias by hand (or roll back) first.")
+        return None
+    return champion_compare.compare(key, client)
+
+
+def register(key, model, checks, info, comparison=None):
     name = REGISTERED_NAMES[key]
     print(f"\n=== {name}: champion '{info['champion']}' retrained on {info['rows_trained']:,} rows "
           f"({info['years']}) ===")
@@ -218,6 +245,14 @@ def register(key, model, checks, info):
         mlflow.log_metrics({k: v for k, v in info.items()
                             if isinstance(v, float) and k.startswith("final_exam")})
         mlflow.log_artifact(str(REGISTRY_DIR / f"{name}_gates.csv"), artifact_path="gates")
+        if comparison is not None:
+            card = comparison["report_card"]
+            if card.get("available"):        # how the serving champion did on years it never saw
+                mlflow.log_metrics({f"serving_report_card_{k}": float(card[k]) for k in
+                                    ("skill_vs_zero_pct", "india_yearly_mae_degC", "bias_degC")})
+            path = REGISTRY_DIR / f"{name}_comparison.json"
+            path.write_text(json.dumps(comparison, indent=2, default=str))
+            mlflow.log_artifact(str(path), artifact_path="comparison")
         if not all_passed:
             print(f"Not registered. Gate results logged in run {run.info.run_id}")
             return False
@@ -227,13 +262,24 @@ def register(key, model, checks, info):
                                               input_example=info["input_example"], **kw)
         version = model_info.registered_model_version
         client = mlflow.MlflowClient()
+        serving = comparison["serving_champion"]["version"] if comparison else None
+        alias, promotion_tags = promotion.registration_plan(
+            serving, comparison["comparison_note"] if comparison else "")
         try:
-            client.set_registered_model_alias(name, "champion", version)
-            print(f"Registered {name} version {version} with alias 'champion'")
+            client.set_registered_model_alias(name, alias, version)
+            if alias == promotion.CHAMPION:
+                print(f"Registered {name} version {version} with alias 'champion' (first version)")
+            else:
+                print(f"Registered {name} version {version} as CHALLENGER. Champion stays version {serving}.")
+                print(f"  {promotion_tags['comparison_note']}")
+                print(f"  To make it the champion, a person approves:  "
+                      f"python3 src/models/promotion.py approve {key} --by <name>")
         except Exception as e:     # some servers do not support aliases; fall back to a tag
-            client.set_model_version_tag(name, version, "alias", "champion")
+            client.set_model_version_tag(name, version, "alias", alias)
             print(f"Registered {name} version {version}; alias not supported ({e.__class__.__name__}), "
-                  f"tagged alias=champion instead")
+                  f"tagged alias={alias} instead")
+        for k, v in promotion_tags.items():
+            client.set_model_version_tag(name, version, k, v)
         for k, v in [("champion_model", info["champion"]), ("gates", "all passed"),
                      ("git_commit", git_commit()), ("data_md5", md5(info["data_path"])),
                      ("final_exam_skill_pct", f"{info['final_exam_skill_pct']:.2f}")]:
@@ -248,9 +294,13 @@ def main():
     if which != "all":
         todo = {which: todo[which]}
     ok = True
+    client = mlflow.MlflowClient()
     for key, prep in todo.items():
         model, checks, info = prep()
-        ok = register(key, model, checks, info) and ok
+        comparison = compare_with_serving(key, client)
+        if comparison is not None:
+            checks.append(comparison["recipe_comparison"]["gate"])
+        ok = register(key, model, checks, info, comparison) and ok
     if not ok:
         sys.exit(1)
 
