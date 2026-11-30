@@ -1,47 +1,152 @@
 import React, { useEffect, useState } from 'react';
 import { useOutletContext } from 'react-router-dom';
 import { MODEL_BY_KEY } from '../config/models';
-import { fetchRainModelInfo } from '../api/client';
+import {
+  fetchRainForecast,
+  fetchRainMap,
+  fetchRainModelInfo,
+} from '../api/client';
 import SectionBand from '../components/common/SectionBand';
 import WaveDivider from '../components/common/WaveDivider';
 import AlertBanner from '../components/common/AlertBanner';
 import DemoTriggerPanel from '../components/common/DemoTriggerPanel';
-import { BotanicalSprigDoodle } from '../components/common/Doodles';
+import RainControlsBar from '../components/rain/RainControlsBar';
+import RainAnomalyMap from '../components/rain/RainAnomalyMap';
+import ForecastSidePanel from '../components/rain/ForecastSidePanel';
+import RainModelDetails from '../components/rain/RainModelDetails';
+import { QUICK_CITIES, parseOrigin } from '../components/rain/rainUtils';
+
+function findNearbyCityLabel(lat, lon) {
+  const match = QUICK_CITIES.find(
+    (c) => Math.abs(c.lat - Number(lat)) < 0.15 && Math.abs(c.lon - Number(lon)) < 0.15
+  );
+  return match ? match.name : '';
+}
 
 /**
- * Rain Tab — Part A Foundation.
- * Connects to GET /rain/model-info to verify live origins and metadata.
- * Part B will mount the Controls Bar, Leaflet 0.25-deg heatmap, and Forecast Side Panel here.
+ * Rain Tab — Part B (Complete Rainfall Outlook):
+ *  - Dynamic origin selector, quick-jump Indian cities, and manual Lat/Lon inputs
+ *  - Interactive India 0.25-degree anomaly map (GET /rain/map?stride=2)
+ *  - Location forecast side panel with caveat banners, pred_z gauge, and Recharts bars
+ *  - Live regional/seasonal skill table and collapsible POST /rain/predict what-if form
  */
 export default function RainTab() {
   const { health } = useOutletContext();
   const model = MODEL_BY_KEY.rain;
   const rainHealth = health?.models?.rain;
 
+  // Package metadata & available origins from GET /rain/model-info
   const [modelInfo, setModelInfo] = useState(null);
   const [infoError, setInfoError] = useState(null);
+  const [infoReady, setInfoReady] = useState(false);
 
+  // Active inputs: origin month ("YYYY-MM") and target location (defaults to Bengaluru)
+  const [selectedOrigin, setSelectedOrigin] = useState('');
+  const [location, setLocation] = useState(() => ({
+    lat: QUICK_CITIES[0].lat,
+    lon: QUICK_CITIES[0].lon,
+    label: QUICK_CITIES[0].name,
+  }));
+
+  // Map grid state (GET /rain/map?stride=2)
+  const [mapData, setMapData] = useState(null);
+  const [mapLoading, setMapLoading] = useState(false);
+  const [mapError, setMapError] = useState(null);
+
+  // Location forecast state (GET /rain/forecast)
+  const [forecast, setForecast] = useState(null);
+  const [forecastLoading, setForecastLoading] = useState(false);
+  const [forecastError, setForecastError] = useState(null);
+
+  // 1. Load live model metadata and available origins on mount
   useEffect(() => {
     const controller = new AbortController();
     fetchRainModelInfo(controller.signal)
       .then((res) => {
         setModelInfo(res);
         setInfoError(null);
+        const origins = res?.available_origins || [];
+        if (origins.length > 0) {
+          setSelectedOrigin(origins[origins.length - 1]);
+        }
+        setInfoReady(true);
       })
       .catch((err) => {
         if (err.name === 'AbortError') return;
         setInfoError(err.message);
+        setInfoReady(true);
       });
     return () => controller.abort();
   }, []);
 
-  const origins = modelInfo?.available_origins || [];
+  // 2. Fetch India 0.25-degree grid anomalies whenever the selected origin changes
+  useEffect(() => {
+    if (!infoReady) return undefined;
+    const controller = new AbortController();
+    const { year, month } = parseOrigin(selectedOrigin);
+
+    setMapLoading(true);
+    setMapError(null);
+
+    fetchRainMap({ year, month, stride: 2 }, controller.signal)
+      .then((res) => {
+        setMapData(res);
+        if (!selectedOrigin && res?.origin_year && res?.origin_month) {
+          setSelectedOrigin(
+            `${res.origin_year}-${String(res.origin_month).padStart(2, '0')}`
+          );
+        }
+      })
+      .catch((err) => {
+        if (err.name === 'AbortError') return;
+        setMapError(err.message || 'Could not load India rainfall grid.');
+      })
+      .finally(() => {
+        setMapLoading(false);
+      });
+
+    return () => controller.abort();
+  }, [infoReady, selectedOrigin]);
+
+  // 3. Fetch point forecast whenever location or selected origin changes
+  useEffect(() => {
+    if (!infoReady) return undefined;
+    const controller = new AbortController();
+    const { year, month } = parseOrigin(selectedOrigin);
+
+    setForecastLoading(true);
+    setForecastError(null);
+
+    fetchRainForecast({ lat: location.lat, lon: location.lon, year, month }, controller.signal)
+      .then((res) => {
+        setForecast(res);
+      })
+      .catch((err) => {
+        if (err.name === 'AbortError') return;
+        setForecastError(err.message || 'Could not fetch rainfall forecast.');
+      })
+      .finally(() => {
+        setForecastLoading(false);
+      });
+
+    return () => controller.abort();
+  }, [infoReady, selectedOrigin, location.lat, location.lon]);
+
+  function handleSelectLocation({ lat, lon, label }) {
+    setLocation({
+      lat,
+      lon,
+      label: label !== undefined ? label : findNearbyCityLabel(lat, lon),
+    });
+  }
+
+  const origins = modelInfo?.available_origins || mapData?.available_origins || [];
 
   return (
     <div className="reveal-soft">
       {/* Header band */}
-      <SectionBand mood="river" innerClassName="py-12 sm:py-16">
-        <div className="flex flex-col md:flex-row md:items-end justify-between gap-8">
+      <SectionBand mood="river" innerClassName="py-10 sm:py-14">
+        <div className="flex flex-col md:flex-row md:items-end justify-between gap-6">
           <div className="max-w-2xl">
             <p className="text-xs uppercase tracking-widest text-sand font-semibold">
               3-Month Seasonal Outlook · India 0.25° Grid
@@ -68,9 +173,9 @@ export default function RainTab() {
               </span>
             </p>
             <p>
-              <span className="text-cream/75">Available Origins:</span>{' '}
+              <span className="text-cream/75">Active Window:</span>{' '}
               <span className="font-medium text-cream">
-                {origins.length > 0 ? origins.join(', ') : 'Connect API to load'}
+                {forecast?.months_covered || mapData?.months_covered || 'Latest available'}
               </span>
             </p>
           </div>
@@ -79,73 +184,59 @@ export default function RainTab() {
 
       <WaveDivider preset="river-to-cream" />
 
-      {/* Workspace shell ready for Part B */}
-      <SectionBand mood="cream" innerClassName="py-12 sm:py-16">
+      {/* Main Interactive Workspace */}
+      <SectionBand mood="cream" innerClassName="py-10 sm:py-14 space-y-8">
         {infoError && (
-          <div className="mb-8">
-            <AlertBanner variant="error" title="Could not fetch /rain/model-info">
-              {infoError}
-            </AlertBanner>
-          </div>
+          <AlertBanner variant="error" title="Could not fetch /rain/model-info">
+            {infoError}
+          </AlertBanner>
         )}
 
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-start">
-          {/* Left 8 cols: Part B Map & Controls mount area */}
-          <div className="lg:col-span-8 space-y-6">
-            <div>
-              <p className="text-xs uppercase tracking-widest text-earth font-semibold">
-                Part B Workspace Slot
-              </p>
-              <h2 className="font-serif text-3xl text-forest font-semibold mt-1">
-                Interactive Rainfall Anomaly Map &amp; Forecast Card
-              </h2>
-              <p className="mt-2 text-sm text-soil leading-relaxed">
-                This shell is ready for Part B: origin selector, quick-jump Indian cities
-                (Bengaluru, Mumbai, Delhi, Chennai, Kolkata, Guwahati), Leaflet{' '}
-                <code className="font-mono text-earth">/rain/map?stride=2</code> heatmap, and
-                click-to-forecast side panel with Recharts comparison bars.
-              </p>
-            </div>
+        {/* Controls Bar: Origin selector, manual Lat/Lon, quick-jump cities, legend */}
+        <RainControlsBar
+          origins={origins}
+          selectedOrigin={selectedOrigin}
+          onOriginChange={setSelectedOrigin}
+          lat={location.lat}
+          lon={location.lon}
+          onSelectLocation={handleSelectLocation}
+          loading={forecastLoading}
+        />
 
-            <div className="space-y-3 pt-2">
-              <p className="text-xs uppercase tracking-wider font-semibold text-earth">
-                Caveat Banner Styles (Wired for Part B)
-              </p>
-              <AlertBanner variant="warning" title="Low seasonal predictability">
-                Triggered when <code>has_skill === false</code> — treat as exploratory only.
-              </AlertBanner>
-              <AlertBanner variant="info" title="Clipped at 0 mm">
-                Triggered when <code>clipped_at_zero === true</code> during dry-season months.
-              </AlertBanner>
-              <AlertBanner variant="caution" title="Beyond tested period">
-                Triggered when <code>beyond_test_period === true</code> (after Sep 2025).
-              </AlertBanner>
-            </div>
-
-            <DemoTriggerPanel modelKey="rain" modelLabel={model.label} />
+        {/* Split View: Interactive Leaflet Map (7 cols) + Location Forecast Panel (5 cols) */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+          <div className="lg:col-span-7">
+            <RainAnomalyMap
+              mapData={mapData}
+              mapLoading={mapLoading}
+              mapError={mapError}
+              selectedLat={location.lat}
+              selectedLon={location.lon}
+              forecast={forecast}
+              onSelectLocation={handleSelectLocation}
+            />
           </div>
 
-          {/* Right 4 cols: Botanical visual + endpoint checklist */}
-          <aside className="lg:col-span-4 space-y-6 lg:pl-6 lg:border-l lg:border-earth/15">
-            <BotanicalSprigDoodle
-              className="w-36 h-40"
-              stroke="var(--forest)"
-              blobPrimary="var(--sage)"
-              blobSecondary="var(--clay)"
+          <div className="lg:col-span-5">
+            <ForecastSidePanel
+              forecast={forecast}
+              loading={forecastLoading}
+              error={forecastError}
+              locationLabel={location.label}
             />
-            <div>
-              <h3 className="font-serif text-2xl text-forest font-semibold">
-                Wired Rain Endpoints
-              </h3>
-              <ul className="mt-3 space-y-2 text-sm text-river font-mono">
-                <li>GET /rain/model-info</li>
-                <li>GET /rain/map?stride=2</li>
-                <li>GET /rain/forecast</li>
-                <li>POST /rain/predict</li>
-              </ul>
-            </div>
-          </aside>
+          </div>
         </div>
+
+        {/* Live Skill Table + Collapsible POST /rain/predict What-If Predictor */}
+        <RainModelDetails
+          modelInfo={modelInfo}
+          selectedLat={location.lat}
+          selectedLon={location.lon}
+          onCustomForecast={setForecast}
+        />
+
+        {/* Read-only terminal monitoring note (from Part A) */}
+        <DemoTriggerPanel modelKey="rain" modelLabel={model.label} />
       </SectionBand>
 
       <WaveDivider preset="cream-to-soil" />
