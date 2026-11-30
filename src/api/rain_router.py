@@ -391,14 +391,35 @@ def predict_route(req: RainPredictRequest, request: Request):
     return result
 
 
+def _sanitize_json(value: Any) -> Any:
+    """Convert NaN/Inf floats and NumPy scalars to JSON-compliant Python types."""
+    if isinstance(value, dict):
+        return {k: _sanitize_json(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_sanitize_json(v) for v in value]
+    if isinstance(value, (float, np.floating)):
+        return None if not np.isfinite(value) else float(value)
+    if isinstance(value, np.integer):
+        return int(value)
+    if isinstance(value, np.bool_):
+        return bool(value)
+    return value
+
+
 @router.get("/model-info")
 def model_info_route():
     def info():
         s = _require()
-        return {**s["meta"], "loaded": True, "package_dir": s["dir"],
-                "available_origins": [f"{y}-{m:02d}" for y, m in s["origins"]],
-                "skill_table": s["skill"].reset_index().to_dict(orient="records"),
-                "served_model": rain_status()["name"], "served_version": rain_status()["version"]}
+        payload = {
+            **s["meta"],
+            "loaded": True,
+            "package_dir": s["dir"],
+            "available_origins": [f"{y}-{m:02d}" for y, m in s["origins"]],
+            "skill_table": s["skill"].reset_index().to_dict(orient="records"),
+            "served_model": rain_status()["name"],
+            "served_version": rain_status()["version"],
+        }
+        return _sanitize_json(payload)
     return _call(info)
 
 def map_grid(
