@@ -57,6 +57,7 @@ function formatCI(low, high) {
  */
 export default function RainModelDetails({
   modelInfo,
+  selectedVersion = '',
   selectedLat,
   selectedLon,
   onCustomForecast,
@@ -121,7 +122,9 @@ export default function RainModelDetails({
     });
 
     try {
-      const res = await postRainPredict(payload);
+      const res = await postRainPredict(payload, {
+        version: selectedVersion || undefined,
+      });
       setCustomResult(res);
       onCustomForecast?.(res);
     } catch (err) {

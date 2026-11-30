@@ -126,30 +126,34 @@ export async function fetchHealth(signal) {
 // ---------------------------------------------------------------------------
 // Rain model endpoints (Sharanya — Part B uses these directly)
 // ---------------------------------------------------------------------------
-export function fetchRainForecast({ lat, lon, year, month, scenario } = {}, signal) {
+export function fetchRainForecast({ lat, lon, year, month, version, scenario } = {}, signal) {
   const headers = scenario ? { 'X-Scenario': scenario } : {};
   return apiRequest('/rain/forecast', {
-    params: { lat, lon, year, month },
+    params: { lat, lon, year, month, version },
     headers,
     signal,
   });
 }
 
-export function fetchRainMap({ year, month, stride = 2 } = {}, signal) {
+export function fetchRainMap({ year, month, stride = 2, version } = {}, signal) {
   return apiRequest('/rain/map', {
-    params: { year, month, stride },
+    params: { year, month, stride, version },
     signal,
   });
 }
 
-export function fetchRainModelInfo(signal) {
-  return apiRequest('/rain/model-info', { signal });
+export function fetchRainModelInfo({ version } = {}, signal) {
+  return apiRequest('/rain/model-info', {
+    params: { version },
+    signal,
+  });
 }
 
-export function postRainPredict(payload, { scenario } = {}, signal) {
+export function postRainPredict(payload, { version, scenario } = {}, signal) {
   const headers = scenario ? { 'X-Scenario': scenario } : {};
   return apiRequest('/rain/predict', {
     method: 'POST',
+    params: { version },
     body: payload,
     headers,
     signal,

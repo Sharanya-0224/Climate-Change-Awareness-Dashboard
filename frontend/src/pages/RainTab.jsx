@@ -24,9 +24,10 @@ function findNearbyCityLabel(lat, lon) {
 }
 
 /**
- * Rain Tab — Part B (Complete Rainfall Outlook):
- *  - Dynamic origin selector, quick-jump Indian cities, and manual Lat/Lon inputs
- *  - Interactive India 0.25-degree anomaly map (GET /rain/map?stride=2)
+ * Rain Tab — Part B (Multi-Version Rainfall Outlook):
+ *  - Dynamic Model Version selector (v1, v2, @champion)
+ *  - Origin month selector, quick-jump Indian cities, and manual Lat/Lon inputs
+ *  - Interactive India 0.25-degree anomaly map (GET /rain/map?stride=2&version=...)
  *  - Location forecast side panel with caveat banners, pred_z gauge, and Recharts bars
  *  - Live regional/seasonal skill table and collapsible POST /rain/predict what-if form
  */
@@ -35,12 +36,13 @@ export default function RainTab() {
   const model = MODEL_BY_KEY.rain;
   const rainHealth = health?.models?.rain;
 
-  // Package metadata & available origins from GET /rain/model-info
+  // Package metadata, available versions, and available origins from GET /rain/model-info
   const [modelInfo, setModelInfo] = useState(null);
   const [infoError, setInfoError] = useState(null);
   const [infoReady, setInfoReady] = useState(false);
 
-  // Active inputs: origin month ("YYYY-MM") and target location (defaults to Bengaluru)
+  // Active inputs: model version ("1", "2"), origin month ("YYYY-MM"), and location
+  const [selectedVersion, setSelectedVersion] = useState('');
   const [selectedOrigin, setSelectedOrigin] = useState('');
   const [location, setLocation] = useState(() => ({
     lat: QUICK_CITIES[0].lat,
@@ -48,27 +50,37 @@ export default function RainTab() {
     label: QUICK_CITIES[0].name,
   }));
 
-  // Map grid state (GET /rain/map?stride=2)
+  // Map grid state (GET /rain/map?stride=2&version=...)
   const [mapData, setMapData] = useState(null);
   const [mapLoading, setMapLoading] = useState(false);
   const [mapError, setMapError] = useState(null);
 
-  // Location forecast state (GET /rain/forecast)
+  // Location forecast state (GET /rain/forecast?version=...)
   const [forecast, setForecast] = useState(null);
   const [forecastLoading, setForecastLoading] = useState(false);
   const [forecastError, setForecastError] = useState(null);
 
-  // 1. Load live model metadata and available origins on mount
+  // 1. Load metadata, skill_table, and origins for the active version (defaults to @champion)
   useEffect(() => {
     const controller = new AbortController();
-    fetchRainModelInfo(controller.signal)
+    fetchRainModelInfo({ version: selectedVersion || undefined }, controller.signal)
       .then((res) => {
         setModelInfo(res);
         setInfoError(null);
-        const origins = res?.available_origins || [];
-        if (origins.length > 0) {
-          setSelectedOrigin(origins[origins.length - 1]);
+
+        const resolvedVer =
+          res?.served_version !== undefined && res?.served_version !== null
+            ? String(res.served_version)
+            : res?.champion_version || '';
+        if (!selectedVersion && resolvedVer) {
+          setSelectedVersion(resolvedVer);
         }
+
+        const origins = res?.available_origins || [];
+        setSelectedOrigin((prev) => {
+          if (prev && origins.includes(prev)) return prev;
+          return origins.length > 0 ? origins[origins.length - 1] : '';
+        });
         setInfoReady(true);
       })
       .catch((err) => {
@@ -77,25 +89,23 @@ export default function RainTab() {
         setInfoReady(true);
       });
     return () => controller.abort();
-  }, []);
+  }, [selectedVersion]);
 
-  // 2. Fetch India 0.25-degree grid anomalies whenever the selected origin changes
+  // 2. Fetch India 0.25-degree grid anomalies whenever version or origin changes
   useEffect(() => {
-    if (!infoReady) return undefined;
+    if (!infoReady || !selectedOrigin) return undefined;
     const controller = new AbortController();
     const { year, month } = parseOrigin(selectedOrigin);
 
     setMapLoading(true);
     setMapError(null);
 
-    fetchRainMap({ year, month, stride: 2 }, controller.signal)
+    fetchRainMap(
+      { year, month, stride: 2, version: selectedVersion || undefined },
+      controller.signal
+    )
       .then((res) => {
         setMapData(res);
-        if (!selectedOrigin && res?.origin_year && res?.origin_month) {
-          setSelectedOrigin(
-            `${res.origin_year}-${String(res.origin_month).padStart(2, '0')}`
-          );
-        }
       })
       .catch((err) => {
         if (err.name === 'AbortError') return;
@@ -106,18 +116,27 @@ export default function RainTab() {
       });
 
     return () => controller.abort();
-  }, [infoReady, selectedOrigin]);
+  }, [infoReady, selectedVersion, selectedOrigin]);
 
-  // 3. Fetch point forecast whenever location or selected origin changes
+  // 3. Fetch point forecast whenever version, origin, or location changes
   useEffect(() => {
-    if (!infoReady) return undefined;
+    if (!infoReady || !selectedOrigin) return undefined;
     const controller = new AbortController();
     const { year, month } = parseOrigin(selectedOrigin);
 
     setForecastLoading(true);
     setForecastError(null);
 
-    fetchRainForecast({ lat: location.lat, lon: location.lon, year, month }, controller.signal)
+    fetchRainForecast(
+      {
+        lat: location.lat,
+        lon: location.lon,
+        year,
+        month,
+        version: selectedVersion || undefined,
+      },
+      controller.signal
+    )
       .then((res) => {
         setForecast(res);
       })
@@ -130,7 +149,12 @@ export default function RainTab() {
       });
 
     return () => controller.abort();
-  }, [infoReady, selectedOrigin, location.lat, location.lon]);
+  }, [infoReady, selectedVersion, selectedOrigin, location.lat, location.lon]);
+
+  function handleVersionChange(nextVersion) {
+    setInfoReady(false);
+    setSelectedVersion(nextVersion);
+  }
 
   function handleSelectLocation({ lat, lon, label }) {
     setLocation({
@@ -141,6 +165,13 @@ export default function RainTab() {
   }
 
   const origins = modelInfo?.available_origins || mapData?.available_origins || [];
+  const versions = modelInfo?.available_versions || mapData?.available_versions || [];
+  const championVersion =
+    modelInfo?.champion_version || mapData?.champion_version || '';
+  const activeVersionLabel =
+    modelInfo?.served_version ?? rainHealth?.version ?? 'pending';
+  const isChampionSelected =
+    championVersion && String(activeVersionLabel) === String(championVersion);
 
   return (
     <div className="reveal-soft">
@@ -167,9 +198,10 @@ export default function RainTab() {
               </span>
             </p>
             <p>
-              <span className="text-cream/75">Version:</span>{' '}
+              <span className="text-cream/75">Viewing Version:</span>{' '}
               <span className="font-medium text-cream">
-                {modelInfo?.served_version ?? rainHealth?.version ?? 'pending'}
+                v{activeVersionLabel}
+                {isChampionSelected ? ' (Champion)' : ''}
               </span>
             </p>
             <p>
@@ -192,8 +224,12 @@ export default function RainTab() {
           </AlertBanner>
         )}
 
-        {/* Controls Bar: Origin selector, manual Lat/Lon, quick-jump cities, legend */}
+        {/* Controls Bar: Version selector, Origin selector, manual Lat/Lon, quick-jump cities */}
         <RainControlsBar
+          versions={versions}
+          championVersion={championVersion}
+          selectedVersion={selectedVersion}
+          onVersionChange={handleVersionChange}
           origins={origins}
           selectedOrigin={selectedOrigin}
           onOriginChange={setSelectedOrigin}
@@ -230,6 +266,7 @@ export default function RainTab() {
         {/* Live Skill Table + Collapsible POST /rain/predict What-If Predictor */}
         <RainModelDetails
           modelInfo={modelInfo}
+          selectedVersion={selectedVersion}
           selectedLat={location.lat}
           selectedLon={location.lon}
           onCustomForecast={setForecast}

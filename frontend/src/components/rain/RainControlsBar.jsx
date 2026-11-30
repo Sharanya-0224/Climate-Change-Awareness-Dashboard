@@ -14,6 +14,10 @@ import {
  *  - Flat palette legend for standardized anomaly (pred_z)
  */
 export default function RainControlsBar({
+  versions = [],
+  championVersion = '',
+  selectedVersion = '',
+  onVersionChange,
   origins = [],
   selectedOrigin = '',
   onOriginChange,
@@ -66,10 +70,40 @@ export default function RainControlsBar({
       aria-label="Rainfall forecast controls"
       className="bg-stone/75 rounded-organic p-5 sm:p-6 space-y-5 border border-earth/15"
     >
-      {/* Top row: Origin Month Selector + Manual Lat/Lon Form */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-end">
+      {/* Top row: Model Version + Origin Month Selector + Manual Lat/Lon Form */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-end">
+        {/* Model Version Selector */}
+        <div className="lg:col-span-2 space-y-1.5">
+          <label
+            htmlFor="rain-version-select"
+            className="block text-xs uppercase tracking-wider font-semibold text-earth"
+          >
+            Model Version
+          </label>
+          <select
+            id="rain-version-select"
+            value={selectedVersion}
+            disabled={versions.length === 0 || loading}
+            onChange={(e) => onVersionChange?.(e.target.value)}
+            className="w-full px-3 py-2.5 rounded-organic bg-cream text-forest text-sm font-medium border border-earth/25 disabled:opacity-50"
+          >
+            {versions.length === 0 ? (
+              <option value="">Champion</option>
+            ) : (
+              versions.map((ver) => {
+                const isChamp = String(ver) === String(championVersion);
+                return (
+                  <option key={ver} value={ver}>
+                    v{ver}{isChamp ? ' (Champion)' : ''}
+                  </option>
+                );
+              })
+            )}
+          </select>
+        </div>
+
         {/* Origin Month Selector */}
-        <div className="lg:col-span-4 space-y-1.5">
+        <div className="lg:col-span-3 space-y-1.5">
           <label
             htmlFor="rain-origin-select"
             className="block text-xs uppercase tracking-wider font-semibold text-earth"
@@ -81,10 +115,10 @@ export default function RainControlsBar({
             value={selectedOrigin}
             disabled={origins.length === 0 || loading}
             onChange={(e) => onOriginChange?.(e.target.value)}
-            className="w-full px-3.5 py-2.5 rounded-organic bg-cream text-forest text-sm font-medium border border-earth/25 disabled:opacity-50"
+            className="w-full px-3 py-2.5 rounded-organic bg-cream text-forest text-sm font-medium border border-earth/25 disabled:opacity-50"
           >
             {origins.length === 0 ? (
-              <option value="">Loading available origins...</option>
+              <option value="">Loading origins...</option>
             ) : (
               origins.map((origin) => (
                 <option key={origin} value={origin}>
@@ -98,7 +132,7 @@ export default function RainControlsBar({
         {/* Manual Latitude & Longitude Inputs */}
         <form
           onSubmit={handleManualSubmit}
-          className="lg:col-span-8 grid grid-cols-2 sm:grid-cols-12 gap-3 items-end"
+          className="lg:col-span-7 grid grid-cols-2 sm:grid-cols-12 gap-3 items-end"
         >
           <div className="col-span-1 sm:col-span-4 space-y-1.5">
             <label
