@@ -7,9 +7,10 @@ Model: LightGBM, registered as rain_v2_3month_lgbm (alias champion).
 Included by main.py with prefix "/rain".
 
 Routes
-  GET  /rain/forecast    lat, lon, optional year + month (default: latest origin in the package)
-  POST /rain/predict     lat, lon, origin month + the 15 time features
-  GET  /rain/model-info  metadata and skill table
+  GET  /rain/forecast    lat, lon, optional year + month (default: latest origin in the package), optional version
+  POST /rain/predict     lat, lon, origin month + the 15 time features, optional version
+  GET  /rain/model-info  metadata and skill table, optional version
+  GET  /rain/map         vectorised grid anomalies for heatmap, optional version
 
 Functions for main.py
   load_rain_model()  call once at start-up; never raises (routes give 503 if loading failed)
@@ -17,7 +18,8 @@ Functions for main.py
   rain_smoke()       one real prediction, returns a float; raises if the model cannot load
 
 Rules
-  - Run time uses ONLY the package folder (env RAIN_MODEL_DIR, default "rain_package").
+  - Run time uses ONLY the package folder (env RAIN_MODEL_DIR, default "rain_package")
+    plus optional archived snapshots in RAIN_ARCHIVE_DIR (default "rain_versions").
     No internet, no MLflow, no DVC, nothing from data/ or precipitation/.
   - Imports only: lightgbm, numpy, pandas, fastapi, pydantic, standard library (+ shared monitoring).
     Python 3.9 compatible.
@@ -60,6 +62,7 @@ except Exception:  # pragma: no cover - allows standalone import without src/ on
 router = APIRouter(tags=["rain"])
 
 DEFAULT_DIR = "rain_package"
+ARCHIVE_DIR = "rain_versions"
 DEFAULT_NAME = "rain_v2_3month_lgbm"
 MODEL_KEY = "rain"
 MAX_SNAP_DEG = 0.25                 # nearest grid point must be within this distance
@@ -108,6 +111,7 @@ def _log_rain(
     start: float,
     request: Optional[Request],
     status: str = "ok",
+    version: Any = None,
 ) -> None:
     """Write one rain prediction line to the shared prediction log (never raises)."""
     if prediction_log is None:
@@ -115,7 +119,7 @@ def _log_rain(
     info = rain_status()
     prediction_log.log_prediction(
         model=MODEL_KEY,
-        version=info["version"],
+        version=version if version is not None else info["version"],
         endpoint=endpoint,
         inputs=inputs,
         output=output,
@@ -131,44 +135,95 @@ def package_dir() -> Path:
     return Path(os.getenv("RAIN_MODEL_DIR", DEFAULT_DIR))
 
 
+def _load_one_package(d: Path) -> Dict[str, Any]:
+    booster = lgb.Booster(model_file=str(d / "model.txt"))
+    with open(d / "feature_list.json") as f:
+        features = json.load(f)["features"]
+    if booster.feature_name() != features:
+        raise ValueError("model features differ from feature_list.json")
+    with open(d / "metadata.json") as f:
+        meta = json.load(f)
+    points = pd.read_csv(d / "points.csv")
+    normals = pd.read_csv(d / "normals.csv").set_index(["key", "origin_month"])
+    lookup = pd.read_csv(
+        d / "lookup_latest.csv", dtype={f: "float32" for f in features}
+    ).set_index(["key", "year", "month"])
+    skill = pd.read_csv(d / "skill_table.csv").fillna({"covers": ""}).set_index("group")
+    return {
+        "dir": str(d),
+        "booster": booster,
+        "features": features,
+        "meta": meta,
+        "points": points,
+        "normals": normals,
+        "lookup": lookup,
+        "skill": skill,
+        "plat": points["latitude"].to_numpy(float),
+        "plon": points["longitude"].to_numpy(float),
+        "origins": sorted({(int(y), int(m)) for _, y, m in lookup.index}),
+    }
+
+
 def load_rain_model(pkg_dir: Optional[str] = None) -> bool:
-    """Load the package once. Never raises: on failure the routes return 503."""
+    """Load the champion package plus any archived versions in rain_versions/."""
     _STATE.clear()
     d = Path(pkg_dir) if pkg_dir else package_dir()
     try:
-        booster = lgb.Booster(model_file=str(d / "model.txt"))
-        with open(d / "feature_list.json") as f:
-            features = json.load(f)["features"]
-        if booster.feature_name() != features:
-            raise ValueError("model features differ from feature_list.json")
-        with open(d / "metadata.json") as f:
-            meta = json.load(f)
-        points = pd.read_csv(d / "points.csv")
-        normals = pd.read_csv(d / "normals.csv").set_index(["key", "origin_month"])
-        lookup = pd.read_csv(d / "lookup_latest.csv", dtype={f: "float32" for f in features}).set_index(["key", "year", "month"])
-        skill = pd.read_csv(d / "skill_table.csv").fillna({"covers": ""}).set_index("group")
+        champ_pkg = _load_one_package(d)
+        champ_ver = str(champ_pkg["meta"].get("registered_version") or "1")
+        champ_pkg["version"] = champ_ver
+        versions: Dict[str, Dict[str, Any]] = {champ_ver: champ_pkg}
+
+        if pkg_dir is None:
+            archive_root = Path(os.getenv("RAIN_ARCHIVE_DIR", ARCHIVE_DIR))
+            if archive_root.exists():
+                for vd in sorted(archive_root.glob("v*")):
+                    if vd.is_dir() and (vd / "model.txt").exists():
+                        ver_key = vd.name[1:]
+                        if ver_key not in versions:
+                            arch_pkg = _load_one_package(vd)
+                            arch_pkg["version"] = ver_key
+                            versions[ver_key] = arch_pkg
+
+        available_versions = sorted(
+            versions.keys(), key=lambda x: int(x) if x.isdigit() else x
+        )
         _STATE.update(
-            loaded=True, error=None, dir=str(d), booster=booster, features=features, meta=meta,
-            points=points, normals=normals, lookup=lookup, skill=skill,
-            plat=points["latitude"].to_numpy(float), plon=points["longitude"].to_numpy(float),
-            origins=sorted({(int(y), int(m)) for _, y, m in lookup.index}),
+            loaded=True,
+            error=None,
+            dir=str(d),
+            versions=versions,
+            available_versions=available_versions,
+            champion_version=champ_ver,
+            meta=champ_pkg["meta"],
+            points=champ_pkg["points"],
         )
     except Exception as e:
         _STATE.update(loaded=False, error=f"{type(e).__name__}: {e}")
     return _STATE["loaded"]
 
 
-def _require() -> Dict[str, Any]:
+def _require(version: Optional[str] = None) -> Dict[str, Any]:
     if not _STATE.get("loaded"):
         raise RainNotLoaded(f"rain model is not loaded ({_STATE.get('error')})")
-    return _STATE
+    if version is None:
+        return _STATE["versions"][_STATE["champion_version"]]
+    cleaned = str(version).strip().lstrip("vV")
+    if cleaned not in _STATE["versions"]:
+        raise ValueError(
+            f"unknown rain version {version!r}; available: "
+            + ", ".join(_STATE["available_versions"])
+        )
+    return _STATE["versions"][cleaned]
 
 
 def rain_status() -> Dict[str, Any]:
     meta = _STATE.get("meta") or {}
-    return {"name": meta.get("registered_name", DEFAULT_NAME),
-            "version": meta.get("registered_version"),
-            "loaded": bool(_STATE.get("loaded"))}
+    return {
+        "name": meta.get("registered_name", DEFAULT_NAME),
+        "version": meta.get("registered_version"),
+        "loaded": bool(_STATE.get("loaded")),
+    }
 
 
 def rain_smoke() -> float:
@@ -188,16 +243,22 @@ def cell_id(lat: float, lon: float) -> str:
 
 
 # ---------------------------------------------------------------- logic (plain functions)
-def snap(lat: float, lon: float) -> Dict[str, Any]:
-    s = _require()
+def snap(lat: float, lon: float, version: Optional[str] = None) -> Dict[str, Any]:
+    s = _require(version)
     dist = np.sqrt((s["plat"] - lat) ** 2 + (s["plon"] - lon) ** 2)
     i = int(np.argmin(dist))
     if dist[i] > MAX_SNAP_DEG:
         raise ValueError(f"({lat}, {lon}) is outside the rain grid (nearest point {dist[i]:.2f} degree away)")
     p = s["points"].iloc[i]
-    return {"key": int(p["key"]), "point_lat": float(p["latitude"]), "point_lon": float(p["longitude"]),
-            "distance_deg": round(float(dist[i]), 4), "cell_id": str(p["cell_id"]),
-            "state": str(p["state"]), "region": str(p["region"])}
+    return {
+        "key": int(p["key"]),
+        "point_lat": float(p["latitude"]),
+        "point_lon": float(p["longitude"]),
+        "distance_deg": round(float(dist[i]), 4),
+        "cell_id": str(p["cell_id"]),
+        "state": str(p["state"]),
+        "region": str(p["region"]),
+    }
 
 
 def _months_covered(month: int, year: Optional[int] = None) -> str:
@@ -209,8 +270,14 @@ def _months_covered(month: int, year: Optional[int] = None) -> str:
     return f"{y1}-{m1:02d} to {y3}-{m3:02d}"
 
 
-def _result(point: Dict[str, Any], month: int, year: Optional[int], pred_z: float) -> Dict[str, Any]:
-    s = _require()
+def _result(
+    point: Dict[str, Any],
+    month: int,
+    year: Optional[int],
+    pred_z: float,
+    version: Optional[str] = None,
+) -> Dict[str, Any]:
+    s = _require(version)
     if not np.isfinite(pred_z):
         raise ValueError("prediction is not finite")
     nrm = s["normals"].loc[(point["key"], month)]
@@ -222,44 +289,59 @@ def _result(point: Dict[str, Any], month: int, year: Optional[int], pred_z: floa
     sk_region = bool(skill.loc["region_" + point["region"], "has_skill"])
     sk_season = bool(skill.loc["season_" + season, "has_skill"])
     covered = _months_covered(month, year)
-    note = (f"Forecast of total rainfall for {covered}, made in origin month {month}"
-            f"{'' if year is None else f' of {year}'}. pred_z is the anomaly in standard deviations, "
-            f"pred_anom_mm and pred_total_mm are in mm, normal = 1901-2002. "
-            f"Skill is small (test MSE skill {s['meta'].get('test_skill')}); "
-            f"has_skill=false means do not rely on this forecast.")
+    note = (
+        f"Forecast of total rainfall for {covered}, made in origin month {month}"
+        f"{'' if year is None else f' of {year}'}. pred_z is the anomaly in standard deviations, "
+        f"pred_anom_mm and pred_total_mm are in mm, normal = 1901-2002. "
+        f"Skill is small (test MSE skill {s['meta'].get('test_skill')}); "
+        f"has_skill=false means do not rely on this forecast."
+    )
     if raw_total < 0:
         note += " pred_total_mm was below 0 and was set to 0."
     return {
         **point,
-        "origin_year": year, "origin_month": month, "season": season,
-        "season_label": f"{season} by origin month", "months_covered": covered,
-        "pred_z": round(float(pred_z), 4), "pred_anom_mm": round(float(anom), 2),
+        "origin_year": year,
+        "origin_month": month,
+        "season": season,
+        "season_label": f"{season} by origin month",
+        "months_covered": covered,
+        "pred_z": round(float(pred_z), 4),
+        "pred_anom_mm": round(float(anom), 2),
         "pred_total_mm": round(float(max(raw_total, 0.0)), 2),
-        "normal_total_mm": round(mean, 2), "clipped_at_zero": bool(raw_total < 0),
-        "has_skill_region": sk_region, "has_skill_season": sk_season,
+        "normal_total_mm": round(mean, 2),
+        "clipped_at_zero": bool(raw_total < 0),
+        "has_skill_region": sk_region,
+        "has_skill_season": sk_season,
         "has_skill": sk_region and sk_season,
         "beyond_test_period": None if year is None else (year, month) > LAST_TESTED_ORIGIN,
         "note": note,
-        "served_model": rain_status()["name"], "served_version": rain_status()["version"],
+        "served_model": s["meta"].get("registered_name", DEFAULT_NAME),
+        "served_version": s["meta"].get("registered_version"),
     }
 
 
 def _forecast_with_inputs(
-    lat: float, lon: float, year: Optional[int] = None, month: Optional[int] = None
+    lat: float,
+    lon: float,
+    year: Optional[int] = None,
+    month: Optional[int] = None,
+    version: Optional[str] = None,
 ) -> Tuple[Dict[str, Any], Dict[str, Any]]:
-    s = _require()
+    s = _require(version)
     if (year is None) != (month is None):
         raise ValueError("give both year and month, or neither")
     if year is None:
         year, month = s["origins"][-1]
     if (year, month) not in s["origins"]:
-        raise ValueError(f"origin {year}-{month:02d} not available; available: "
-                         + ", ".join(f"{y}-{m:02d}" for y, m in s["origins"]))
-    point = snap(lat, lon)
+        raise ValueError(
+            f"origin {year}-{month:02d} not available; available: "
+            + ", ".join(f"{y}-{m:02d}" for y, m in s["origins"])
+        )
+    point = snap(lat, lon, version=version)
     point["cell_id"] = cell_id(lat, lon)
     x = s["lookup"].loc[[(point["key"], year, month)], s["features"]]
     pred_z = float(s["booster"].predict(x)[0])
-    result = _result(point, month, year, pred_z)
+    result = _result(point, month, year, pred_z, version=version)
     row = x.iloc[0]
     logged_inputs: Dict[str, Any] = {
         "lat": float(lat),
@@ -273,19 +355,34 @@ def _forecast_with_inputs(
     return result, logged_inputs
 
 
-def forecast(lat: float, lon: float, year: Optional[int] = None, month: Optional[int] = None) -> Dict[str, Any]:
-    result, _ = _forecast_with_inputs(lat, lon, year, month)
+def forecast(
+    lat: float,
+    lon: float,
+    year: Optional[int] = None,
+    month: Optional[int] = None,
+    version: Optional[str] = None,
+) -> Dict[str, Any]:
+    result, _ = _forecast_with_inputs(lat, lon, year, month, version=version)
     return result
 
 
-def predict(lat: float, lon: float, month: int, time_features: Dict[str, float]) -> Dict[str, Any]:
-    s = _require()
-    point = snap(lat, lon)
+def predict(
+    lat: float,
+    lon: float,
+    month: int,
+    time_features: Dict[str, float],
+    version: Optional[str] = None,
+) -> Dict[str, Any]:
+    s = _require(version)
+    point = snap(lat, lon, version=version)
     point["cell_id"] = cell_id(lat, lon)
     row = dict(time_features)
-    row.update(lat=point["point_lat"], lon=point["point_lon"],
-               month_sin=float(np.sin(2 * np.pi * month / 12)),
-               month_cos=float(np.cos(2 * np.pi * month / 12)))
+    row.update(
+        lat=point["point_lat"],
+        lon=point["point_lon"],
+        month_sin=float(np.sin(2 * np.pi * month / 12)),
+        month_cos=float(np.cos(2 * np.pi * month / 12)),
+    )
     for f in s["features"]:
         if f.startswith("region_"):
             row[f] = 1.0 if f == "region_" + point["region"] else 0.0
@@ -294,7 +391,7 @@ def predict(lat: float, lon: float, month: int, time_features: Dict[str, float])
         raise ValueError(f"missing features: {missing}")
     x = pd.DataFrame([row])[s["features"]].astype("float32")
     pred_z = float(s["booster"].predict(x)[0])
-    return _result(point, month, None, pred_z)
+    return _result(point, month, None, pred_z, version=version)
 
 
 # ---------------------------------------------------------------- input schema
@@ -342,6 +439,7 @@ def forecast_route(
     lon: float = Query(..., ge=66, le=100),
     year: Optional[int] = Query(None, ge=1901, le=2100),
     month: Optional[int] = Query(None, ge=1, le=12),
+    version: Optional[str] = Query(None),
 ):
     start = time.perf_counter()
     raw_inputs: Dict[str, Any] = {"lat": lat, "lon": lon}
@@ -350,11 +448,11 @@ def forecast_route(
     if month is not None:
         raw_inputs["month"] = month
     try:
-        result, logged_inputs = _forecast_with_inputs(lat, lon, year, month)
+        result, logged_inputs = _forecast_with_inputs(lat, lon, year, month, version=version)
     except RainNotLoaded as e:
         raise HTTPException(status_code=503, detail=str(e))
     except (ValueError, KeyError) as e:
-        _log_rain("/rain/forecast", raw_inputs, None, {}, start, request, status="error")
+        _log_rain("/rain/forecast", raw_inputs, None, {}, start, request, status="error", version=version)
         raise HTTPException(status_code=422, detail=str(e))
     _log_rain(
         "/rain/forecast",
@@ -363,22 +461,27 @@ def forecast_route(
         _rain_flags(result),
         start,
         request,
+        version=result["served_version"],
     )
     return result
 
 
 @router.post("/predict")
-def predict_route(req: RainPredictRequest, request: Request):
+def predict_route(
+    req: RainPredictRequest,
+    request: Request,
+    version: Optional[str] = Query(None),
+):
     start = time.perf_counter()
     logged_inputs = req.model_dump(exclude_none=True)
     body = dict(logged_inputs)
     lat, lon, month = body.pop("lat"), body.pop("lon"), body.pop("month")
     try:
-        result = predict(lat, lon, month, body)
+        result = predict(lat, lon, month, body, version=version)
     except RainNotLoaded as e:
         raise HTTPException(status_code=503, detail=str(e))
     except (ValueError, KeyError) as e:
-        _log_rain("/rain/predict", logged_inputs, None, {}, start, request, status="error")
+        _log_rain("/rain/predict", logged_inputs, None, {}, start, request, status="error", version=version)
         raise HTTPException(status_code=422, detail=str(e))
     _log_rain(
         "/rain/predict",
@@ -387,6 +490,7 @@ def predict_route(req: RainPredictRequest, request: Request):
         _rain_flags(result),
         start,
         request,
+        version=result["served_version"],
     )
     return result
 
@@ -407,28 +511,32 @@ def _sanitize_json(value: Any) -> Any:
 
 
 @router.get("/model-info")
-def model_info_route():
+def model_info_route(version: Optional[str] = Query(None)):
     def info():
-        s = _require()
+        s = _require(version)
         payload = {
             **s["meta"],
             "loaded": True,
             "package_dir": s["dir"],
             "available_origins": [f"{y}-{m:02d}" for y, m in s["origins"]],
             "skill_table": s["skill"].reset_index().to_dict(orient="records"),
-            "served_model": rain_status()["name"],
-            "served_version": rain_status()["version"],
+            "served_model": s["meta"].get("registered_name", DEFAULT_NAME),
+            "served_version": s["meta"].get("registered_version"),
+            "champion_version": _STATE["champion_version"],
+            "available_versions": _STATE["available_versions"],
         }
         return _sanitize_json(payload)
     return _call(info)
+
 
 def map_grid(
     year: Optional[int] = None,
     month: Optional[int] = None,
     stride: int = 1,
+    version: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Vectorised India grid forecast for the frontend heatmap (read-only; not logged to Loki)."""
-    s = _require()
+    s = _require(version)
     if (year is None) != (month is None):
         raise ValueError("give both year and month, or neither")
     if year is None:
@@ -483,7 +591,6 @@ def map_grid(
         )
     ]
 
-    info = rain_status()
     return {
         "origin_year": int(year),
         "origin_month": int(month),
@@ -491,8 +598,10 @@ def map_grid(
         "months_covered": _months_covered(month, year),
         "beyond_test_period": (year, month) > LAST_TESTED_ORIGIN,
         "available_origins": [f"{y}-{m:02d}" for y, m in s["origins"]],
-        "served_model": info["name"],
-        "served_version": info["version"],
+        "served_model": s["meta"].get("registered_name", DEFAULT_NAME),
+        "served_version": s["meta"].get("registered_version"),
+        "champion_version": _STATE["champion_version"],
+        "available_versions": _STATE["available_versions"],
         "count": len(points),
         "points": points,
     }
@@ -503,5 +612,6 @@ def map_route(
     year: Optional[int] = Query(None, ge=1901, le=2100),
     month: Optional[int] = Query(None, ge=1, le=12),
     stride: int = Query(1, ge=1, le=4),
+    version: Optional[str] = Query(None),
 ):
-    return _call(map_grid, year, month, stride)
+    return _call(map_grid, year, month, stride, version)

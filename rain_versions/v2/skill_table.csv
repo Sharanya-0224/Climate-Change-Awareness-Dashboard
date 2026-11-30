@@ -1,0 +1,10 @@
+group_type,group,val_skill,test_skill,test_lower_95,test_upper_95,has_skill,covers
+overall,overall,,,,,False,
+region,region_central,,,,,False,
+region,region_east_northeast,,,,,False,
+region,region_northwest,,,,,False,
+region,region_south_peninsula,,,,,False,
+season,season_DJF,,,,,False,"origin Dec-Feb, covers Jan-May"
+season,season_MAM,,,,,False,"origin Mar-May, covers Apr-Aug"
+season,season_JJA,,,,,False,"origin Jun-Aug, covers Jul-Nov"
+season,season_SON,,,,,False,"origin Sep-Nov, covers Oct-Feb"
