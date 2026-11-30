@@ -40,6 +40,23 @@ def export_shared_gates_csv(run_id: str) -> None:
                 "detail": f"value={row.get('value', '')}; {row.get('note', '')}".strip("; "),
             })
 
+def sync_challenger_fingerprint() -> None:
+    """Align the challenger's dataset_md5 tag with rain.current_data_fingerprint()."""
+    if str(REPO_ROOT) not in sys.path:
+        sys.path.insert(0, str(REPO_ROOT))
+    from src.monitoring.models.rain import current_data_fingerprint
+
+    fp = current_data_fingerprint()
+    if not fp:
+        return
+
+    import mlflow
+    from mlflow.tracking import MlflowClient
+
+    client = MlflowClient()
+    mv = client.get_model_version_by_alias("rain_v2_3month_lgbm", "challenger")
+    client.set_model_version_tag("rain_v2_3month_lgbm", mv.version, "dataset_md5", fp)
+    print(f"Synced challenger v{mv.version} dataset_md5 -> {fp}")
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Retrain rain model and register challenger.")
@@ -76,7 +93,12 @@ def main() -> int:
         reg_cmd += ["--mode", "initial"]
 
     reg = subprocess.run(reg_cmd, cwd=REPO_ROOT)
-    return reg.returncode
+
+    if reg.returncode != 0:
+        return reg.returncode
+
+    sync_challenger_fingerprint()
+    return 0
 
 
 if __name__ == "__main__":
