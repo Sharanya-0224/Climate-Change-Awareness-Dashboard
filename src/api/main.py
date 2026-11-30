@@ -125,6 +125,10 @@ app.include_router(m1_chart_router.router, prefix="/m1")
 from api import m2_chart_router  # noqa: E402
 app.include_router(m2_chart_router.router, prefix="/m2")
 
+# Model 3 natural vs CO2 split, city chart and map: POST /m3/split (read-only, NOT logged)
+from api import m3_chart_router  # noqa: E402
+app.include_router(m3_chart_router.router, prefix="/m3")
+
 
 def _rain_info():
     """The rain model in the same shape as the other models in /health."""
