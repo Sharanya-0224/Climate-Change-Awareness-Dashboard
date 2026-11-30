@@ -280,7 +280,7 @@ def register(key, model, checks, info, comparison=None):
                   f"tagged alias={alias} instead")
         for k, v in promotion_tags.items():
             client.set_model_version_tag(name, version, k, v)
-        for k, v in [("champion_model", info["champion"]), ("gates", "all passed"),
+        for k, v in [("training_years", info["years"]), ("champion_model", info["champion"]), ("gates", "all passed"),
                      ("git_commit", git_commit()), ("data_md5", md5(info["data_path"])),
                      ("final_exam_skill_pct", f"{info['final_exam_skill_pct']:.2f}")]:
             client.set_model_version_tag(name, version, k, v)

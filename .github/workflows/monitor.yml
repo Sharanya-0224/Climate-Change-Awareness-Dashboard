@@ -153,6 +153,12 @@ jobs:
           if [ "$IN_PUBLISH" = "false" ]; then PUBLISH=""; fi
           python src/monitoring/retrain_trigger.py --model "$FORCE" --force --out-dir monitor_out $PUBLISH
 
+      # The readable account of this run, added to the run's page: the data fingerprints behind
+      # each "new data" answer, what retraining tried and produced, and every version's history.
+      - name: Write the run report
+        if: always()
+        run: python src/monitoring/run_report.py --out-dir monitor_out
+
       - name: Keep the reports (Evidently pages and the summary)
         if: always()
         uses: actions/upload-artifact@v4
