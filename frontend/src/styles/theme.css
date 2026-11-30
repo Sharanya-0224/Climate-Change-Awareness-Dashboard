@@ -1,0 +1,89 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  /* Core nature-inspired palette */
+  --forest: #1F3D2E;
+  --deep-teal: #0F2C3D;
+  --river: #2D4F56;
+  --river-soft: #4C6A73;
+  --moss: #6B7F4E;
+  --pine-sage: #547A6E;
+  --sage: #A6B7A1;
+  --sage-light: #A2B5A0;
+  --sand: #DCC8A3;
+  --stone: #D4C8B5;
+  --cream: #F3ECDD;
+  --clay: #C4936A;
+  --terracotta: #B56A4F;
+  --rust: #A04425;
+  --earth: #6E4E3D;
+  --soil: #5A4A3A;
+
+  /* Optional flat blues for charts & informational areas */
+  --chart-ice: #DCE4EA;
+  --chart-mist: #AFCBD8;
+  --chart-slate: #6C8FAA;
+  --chart-deep: #3C6182;
+
+  /* Alert colours (the ONLY sharp colours allowed) */
+  --alert-error: #C62828;
+  --alert-warning: #E08A00;
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    background-color: var(--cream);
+    color: var(--soil);
+  }
+
+  body {
+    margin: 0;
+    font-family: 'DM Sans', system-ui, -apple-system, sans-serif;
+    line-height: 1.65;
+    background-color: var(--cream);
+    color: var(--soil);
+    overflow-x: hidden;
+  }
+
+  h1, h2, h3, h4 {
+    font-family: 'Cormorant Garamond', Georgia, serif;
+    line-height: 1.15;
+    letter-spacing: -0.01em;
+  }
+
+  a:focus-visible,
+  button:focus-visible,
+  select:focus-visible,
+  input:focus-visible {
+    outline: 2px solid var(--rust);
+    outline-offset: 3px;
+  }
+}
+
+/* Purposeful, minimal motion */
+@keyframes gentleFadeUp {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.reveal-soft {
+  animation: gentleFadeUp 0.45s ease-out both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .reveal-soft {
+    animation: none;
+  }
+  html {
+    scroll-behavior: auto;
+  }
+}
