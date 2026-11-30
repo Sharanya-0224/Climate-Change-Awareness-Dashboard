@@ -117,6 +117,10 @@ def prometheus_metrics(request: Request):
 if rain is not None:
     app.include_router(rain.router, prefix="/rain")
 
+# Model 1 line chart: POST /m1/path (read-only, NOT written to the prediction log)
+from api import m1_chart_router  # noqa: E402
+app.include_router(m1_chart_router.router, prefix="/m1")
+
 
 def _rain_info():
     """The rain model in the same shape as the other models in /health."""
