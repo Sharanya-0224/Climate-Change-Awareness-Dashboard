@@ -41,8 +41,8 @@ stages:
     deps:
     - path: data/raw/emissions/owid-co2-data.csv
       hash: md5
-      md5: 87dcf6c39b36e81f62096022cf4b38c8
-      size: 33246106
+      md5: 9b63726f6d23adfcf21030a5c42225f4
+      size: 34366684
     - path: src/data/build_country_panel.py
       hash: md5
       md5: 215628f49434671eb8895d8b114a7148
@@ -50,8 +50,8 @@ stages:
     outs:
     - path: data/processed_drivers/country_panel.csv
       hash: md5
-      md5: f659b59c44ded62244606205a3136fe7
-      size: 2536363
+      md5: 411e18815471677101797c011363b97a
+      size: 2537176
   build_global_budget:
     cmd: python3 src/data/build_global_budget.py
     deps:
@@ -81,8 +81,8 @@ stages:
     deps:
     - path: data/processed_drivers/country_panel.csv
       hash: md5
-      md5: f659b59c44ded62244606205a3136fe7
-      size: 2536363
+      md5: 411e18815471677101797c011363b97a
+      size: 2537176
     - path: src/features/features_m1_emissions.py
       hash: md5
       md5: 9c5b01f0b35c1c0811fc1b97114b5cd5
@@ -90,8 +90,8 @@ stages:
     outs:
     - path: data/model_ready/m1_emissions.csv
       hash: md5
-      md5: 7bbcf88fcb1ae558f209a6bbd396ad1b
-      size: 924474
+      md5: 13548b197c1df2c5872714bc55b16b6d
+      size: 924443
   features_m2:
     cmd: python3 src/features/features_m2_co2.py
     deps:
