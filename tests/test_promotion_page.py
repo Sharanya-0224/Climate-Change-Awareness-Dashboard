@@ -11,6 +11,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src" / "models"))
 import check_live_version  # noqa: E402
+import promotion  # noqa: E402
 import promotion_page  # noqa: E402
 from test_promotion import GOOD, NAME, FakeRegistry  # noqa: E402
 
@@ -33,7 +34,8 @@ def test_approve_is_written_step_by_step_and_asks_for_a_deploy(registry):
              "## Step 4 · What was done", "## Step 5 · The registry after", "## Step 6 · Deploy"]
     places = [text.index(m) for m in marks]
     assert places == sorted(places)
-    assert "| Asked by | sara23chhabra |" in text and "| Action | **approve** |" in text
+    assert f"| Asked by | {promotion.shown_name('sara23chhabra')} |" in text and "| Action | **approve** |" in text
+    assert "sara23chhabra" not in text          # GitHub would hide it as *** (it is also a stored secret)
     assert "champion: version 2 | challenger: version 4" in text         # before
     assert text.count("- passed:") == 4 and "FAILED" not in text
     assert "**APPROVED.** Version 4 is now the champion" in text and "replaces version 2" in text
@@ -44,7 +46,7 @@ def test_approve_is_written_step_by_step_and_asks_for_a_deploy(registry):
 def test_someone_who_does_not_own_the_model_is_refused_and_nothing_changes(registry):
     text, ok, deploy, champion = promotion_page.run("approve", "m3", "Sharanya-0224", client=registry, now=NOW)
     assert not ok and not deploy and champion == "2"
-    assert "**FAILED**: `Sharanya-0224` is an owner of m3" in text and "**REFUSED.**" in text
+    assert f"**FAILED**: `{promotion.shown_name('Sharanya-0224')}` is an owner of m3" in text and "**REFUSED.**" in text
     assert registry.aliases[(NAME, "champion")] == "2" and registry.aliases[(NAME, "challenger")] == "4"
     assert "Nothing to deploy" in text
 

@@ -57,6 +57,19 @@ REGISTERED = {"m1": "m1_country_emissions", "m2": "m2_co2_growth",
 PENDING, APPROVED, REJECTED, REPLACED, ROLLED_BACK = \
     "pending_approval", "approved", "rejected", "replaced", "rolled_back"
 
+WORD_JOINER = "\u2060"     # an invisible character that is never shown
+
+
+def shown_name(name):
+    """A person's name as written on a GitHub run page.
+
+    GitHub hides every piece of text that equals a stored secret, and our GitHub
+    username is also stored as a registry login, so "Decided by" showed as ***.
+    An invisible word joiner after the first letter keeps the name readable but no
+    longer equal to the secret. Display only: the registry tags keep the real name."""
+    name = "" if name is None else str(name)
+    return name[0] + WORD_JOINER + name[1:] if len(name) > 1 else name
+
 
 class PromotionError(Exception):
     """The request was refused; the message says why. Nothing was changed."""

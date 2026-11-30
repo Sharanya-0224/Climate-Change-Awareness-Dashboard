@@ -81,7 +81,7 @@ def test_history_shows_every_version_and_who_decided():
     rows = [line for line in text.splitlines() if line.startswith("| ") and line[2].isdigit()]
     assert [r.split("|")[1].strip() for r in rows] == ["4", "3", "2", "1"]          # newest first
     assert "**challenger**" in rows[0] and "1951-2025" in rows[0] and "pending approval" in rows[0]
-    assert "rejected" in rows[1] and "sara23chhabra" in rows[1] and "2026-11-30 07:40" in rows[1]
+    assert "rejected" in rows[1] and run_report.promotion.shown_name("sara23chhabra") in rows[1] and "2026-11-30 07:40" in rows[1]
     assert "built on a laptop / while testing" in rows[1]        # a | in a reason cannot break the table
     assert "**champion**" in rows[2]
 

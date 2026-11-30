@@ -132,6 +132,12 @@ Actions tab.
 (Loki, Grafana Cloud, kept 14 days). API traffic, errors, latency and memory go to
 Prometheus. The Grafana dashboard shows both.
 
+**What is deliberately not logged.** The website's charts and maps ask the model for many
+points at once (`POST /m1/path`, `/m2/split`, `/m3/split`: up to 900 points for a city chart,
+344 for the India map). These read-only calls are not written to the prediction log, so
+they cannot crowd real requests out of the drift check's 1,000-prediction window. The
+user's own prediction is always logged.
+
 **Drift rule.** Every week (GitHub Actions, *Weekly monitoring*) the last 1,000 live
 predictions of each model are compared with its training data using Evidently. **DRIFT
 when 30% or more of a model's watched inputs have drifted.** Fewer than 500 predictions
@@ -186,6 +192,10 @@ approval (section 3c). Nothing in this loop can change what is live by itself.
 ---
 
 ## 8. Responsible use
+
+Each model has a model card with its data, recipes, exam results, gates, monitoring and
+limits: [m1](model_cards/m1.md), [m2](model_cards/m2.md), [m3](model_cards/m3.md),
+[rain](model_cards/rain.md).
 
 **Intended for:** climate-awareness dashboards, exploring "what if" scenarios, and
 demonstrating MLOps monitoring.

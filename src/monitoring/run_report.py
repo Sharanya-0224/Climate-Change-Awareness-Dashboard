@@ -260,7 +260,7 @@ def history_section(keys, client=None):
         out = []
         for r in rows:
             t = r["tags"]
-            who = t.get("approved_by") or t.get("rejected_by") or t.get("rolled_back_by") or ""
+            who = promotion.shown_name(t.get("approved_by") or t.get("rejected_by") or t.get("rolled_back_by") or "")
             when = t.get("rolled_back_at") or t.get("rejected_at") or t.get("approved_at") or ""
             why = t.get("rollback_reason") or t.get("rejection_reason") or ""
             out.append([r["version"], f"**{r['role']}**" if r["role"] else "",

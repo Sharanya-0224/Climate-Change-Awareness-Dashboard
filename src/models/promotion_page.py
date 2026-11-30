@@ -60,6 +60,8 @@ def registry_table(state):
         values = [(state[a] or {}).get("tags", {}).get(field, "") if state[a] else "" for a in
                   (promotion.CHAMPION, promotion.CHALLENGER)]
         if any(values):
+            if field.endswith("_by"):                # a person's name: keep GitHub from hiding it as ***
+                values = [promotion.shown_name(v) for v in values]
             rows.append(f"| {field.replace('_', ' ')} | {cell(values[0])} | {cell(values[1])} |")
     head = [f"| | champion: {'version ' + state['champion']['version'] if state['champion'] else 'none'} "
             f"| challenger: {'version ' + state['challenger']['version'] if state['challenger'] else 'none'} |",
@@ -71,7 +73,7 @@ def checks(action, key, by, state, client):
     """The conditions for this action, each as (text, passed). Shown on the page; the same
     conditions are enforced by promotion.py when the action is carried out."""
     name = promotion.REGISTERED[key]
-    out = [(f"`{by}` is an owner of {key} (owners: {', '.join(OWNERS[key])})", by in OWNERS[key])]
+    out = [(f"`{promotion.shown_name(by)}` is an owner of {key} (owners: {', '.join(promotion.shown_name(o) for o in OWNERS[key])})", by in OWNERS[key])]
     champion, challenger = state["champion"], state["challenger"]
     if action in ("approve", "reject"):
         out.append((f"{name} has a challenger" + (f" (version {challenger['version']})" if challenger else ""),
@@ -108,7 +110,7 @@ def run(action, key, by, reason="", allow_rebuild=False, client=None, now=None):
     name = promotion.REGISTERED[key]
     lines = [f"# Promote a model: {action} {key}", "",
              "## Step 1 · The request", "",
-             f"| | |\n|---|---|\n| Model | {key} ({name}) |\n| Action | **{action}** |\n| Asked by | {cell(by)} |\n"
+             f"| | |\n|---|---|\n| Model | {key} ({name}) |\n| Action | **{action}** |\n| Asked by | {cell(promotion.shown_name(by))} |\n"
              f"| Reason given | {cell(reason) or '(none)'} |\n| When (UTC) | {now[:16].replace('T', ' ')} |", ""]
 
     before = promotion.status(client, key)
@@ -131,19 +133,19 @@ def run(action, key, by, reason="", allow_rebuild=False, client=None, now=None):
                     r = promotion.approve(client, key, by, now=now)
                     lines += [f"**APPROVED.** Version {r['champion']} is now the champion of {name} "
                               f"(it replaces version {r['previous_champion']}). Recorded on version "
-                              f"{r['champion']}: approved by {by}, at {now}, previous champion "
+                              f"{r['champion']}: approved by {promotion.shown_name(by)}, at {now}, previous champion "
                               f"{r['previous_champion']}.", ""]
                 elif action == "reject":
                     r = promotion.reject(client, key, by, reason, now=now, allow_rebuild=allow_rebuild)
                     lines += [f"**REJECTED.** Version {r['version']} is no longer the challenger. The champion "
                               f"stays version {r['champion']}. Recorded on version {r['version']}: rejected by "
-                              f"{by}, at {now}, reason, and whether the pipeline may build the same data "
+                              f"{promotion.shown_name(by)}, at {now}, reason, and whether the pipeline may build the same data "
                               f"again ({'yes' if allow_rebuild else 'no'}).", ""]
                 else:
                     r = promotion.rollback(client, key, by, reason, now=now)
                     lines += [f"**ROLLED BACK.** Version {r['champion']} is the champion of {name} again. "
                               f"Version {r['rolled_back_version']} is set aside (kept in the registry, marked "
-                              f"rolled back by {by}, at {now}, with the reason).", ""]
+                              f"rolled back by {promotion.shown_name(by)}, at {now}, with the reason).", ""]
                 deploy = action in CHANGES_CHAMPION
             except promotion.PromotionError as e:
                 ok = False
