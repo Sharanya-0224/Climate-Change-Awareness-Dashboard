@@ -47,6 +47,8 @@ Predicts the **three-month cumulative rainfall anomaly** (months $t+1$ to $t+3$ 
 | `no_future_data` | `2.50e-08` | `<= 1e-06` | True | Rebuilt lookup without future months matches (no leakage) |
 | `normals_train_only` | `5.00e-05` | `<= 0.001` | True | Package normals match 1901–2002 training normals only (no leakage) |
 
+* **Note on 10/10 vs. 9/9 gates:** The offline v2 evaluation report (`rain_v2_3month_lgbm_gates.csv`) includes 10 gates (8 technical + unseen-test `beats_climatology` and `beats_persistence`), whereas the MLflow registry tag (`gates_passed = 9/9`) records the 9 blocking candidate-refit gates (8 technical + `in_sample_beats_climatology`).
+
 * **Degradation experiments (B4):** Three weakened candidates were evaluated (`reports/degradation/`):
   1. **Short historical period (1901–1950):** Passed current technical/in-sample gates; remained unregistered.
   2. **No ENSO features (6 Niño 3.4 features removed):** Passed current technical/in-sample gates; remained unregistered.

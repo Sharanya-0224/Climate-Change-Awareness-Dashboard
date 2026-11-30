@@ -124,7 +124,7 @@ def test_retrain_command_points_to_rain_orchestrator():
     cmds = rain.RETRAIN_COMMAND
     assert len(cmds) == 1
     assert cmds[0][0] == "python"
-    assert Path(cmds[0][1]).name == "run_retraining.py"
+    assert Path(cmds[0][1]).name == "retrain_and_register.py"
     assert "--incoming-monthly" in cmds[0]
 
 

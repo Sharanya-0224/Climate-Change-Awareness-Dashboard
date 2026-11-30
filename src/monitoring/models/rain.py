@@ -19,10 +19,53 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import re
+import hashlib
+import json
 
 KEY = "rain"
 MAX_REFERENCE_ROWS = 5000
 MIN_ROWS = 1000
+DATASET_DVC_PATH = Path("precipitation/data/processed/rain_v2_3month_dataset_02.parquet.dvc")
+RETRAINING_DVC_DIR = Path("precipitation/data/processed/retraining")
+
+def _read_dvc_md5(path: Path):
+    text = path.read_text(encoding="utf-8")
+    match = re.search(r"md5:\s*([0-9a-fA-F]{32})", text)
+    return match.group(1) if match else None
+
+
+def current_data_fingerprint():
+    """Return rain's training data fingerprint from git-tracked .dvc files.
+
+    - With only the base 1901-2025 dataset tracked, returns its exact md5
+      (matching v2's `dataset_md5` tag -> `new data? no`).
+    - Once a 2026 retraining `.dvc` file is added under `retraining/`, returns a
+      deterministic combined md5 -> `new data? YES` on both laptop and GitHub Actions.
+    - Never raises; returns None if the base `.dvc` file is missing.
+    """
+    try:
+        base_md5 = _read_dvc_md5(DATASET_DVC_PATH)
+        if not base_md5:
+            return None
+
+        extra_hashes = {}
+        if RETRAINING_DVC_DIR.is_dir():
+            for dvc_file in sorted(RETRAINING_DVC_DIR.glob("*.dvc")):
+                md5 = _read_dvc_md5(dvc_file)
+                if md5:
+                    extra_hashes[dvc_file.name] = md5
+
+        if not extra_hashes:
+            return base_md5
+
+        payload = {"base": base_md5, **extra_hashes}
+        return hashlib.md5(
+            json.dumps(payload, sort_keys=True).encode("utf-8")
+        ).hexdigest()
+    except Exception:
+        return None
+    
 MAX_SNAP_DEG = 0.25
 SEED = 42
 
@@ -301,8 +344,8 @@ def scenario_table(scenario: str, n: int, seed=None) -> pd.DataFrame:
 RETRAIN_COMMAND = [
     [
         "python",
-        "precipitation/src/training/run_retraining.py",
+        "precipitation/src/training/retrain_and_register.py",
         "--incoming-monthly",
-        os.getenv("RAIN_INCOMING_MONTHLY", DEFAULT_INCOMING_MONTHLY),
-    ]
+        "precipitation/data/processed/monthly_rainfall_extension.parquet",
+    ],
 ]
