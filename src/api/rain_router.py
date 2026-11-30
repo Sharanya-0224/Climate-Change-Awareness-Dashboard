@@ -400,3 +400,87 @@ def model_info_route():
                 "skill_table": s["skill"].reset_index().to_dict(orient="records"),
                 "served_model": rain_status()["name"], "served_version": rain_status()["version"]}
     return _call(info)
+
+def map_grid(
+    year: Optional[int] = None,
+    month: Optional[int] = None,
+    stride: int = 1,
+) -> Dict[str, Any]:
+    """Vectorised India grid forecast for the frontend heatmap (read-only; not logged to Loki)."""
+    s = _require()
+    if (year is None) != (month is None):
+        raise ValueError("give both year and month, or neither")
+    if year is None:
+        year, month = s["origins"][-1]
+    if (year, month) not in s["origins"]:
+        raise ValueError(
+            f"origin {year}-{month:02d} not available; available: "
+            + ", ".join(f"{y}-{m:02d}" for y, m in s["origins"])
+        )
+
+    sub = s["lookup"].xs((year, month), level=("year", "month"))
+    if stride > 1:
+        sub = sub.iloc[::stride]
+
+    pred_z = s["booster"].predict(sub[s["features"]])
+    pts = s["points"].set_index("key").loc[sub.index]
+    nrm = s["normals"].xs(month, level="origin_month").loc[sub.index]
+
+    mean = nrm["target_mean_mm"].to_numpy(float)
+    sd = nrm["target_sd_mm"].to_numpy(float)
+    anom = pred_z * sd
+    total = np.maximum(mean + anom, 0.0)
+
+    season = SEASONS[month]
+    sk_season = bool(s["skill"].loc["season_" + season, "has_skill"])
+    sk_region = {
+        r: bool(s["skill"].loc["region_" + r, "has_skill"])
+        for r in pts["region"].unique()
+    }
+
+    points = [
+        {
+            "lat": round(float(lat), 2),
+            "lon": round(float(lon), 2),
+            "pred_z": round(float(z), 3),
+            "pred_total_mm": round(float(tot), 1),
+            "normal_total_mm": round(float(m_mm), 1),
+            "pred_anom_mm": round(float(a_mm), 1),
+            "has_skill": bool(sk_season and sk_region[reg]),
+            "region": str(reg),
+            "state": str(st),
+        }
+        for lat, lon, reg, st, z, tot, m_mm, a_mm in zip(
+            pts["latitude"].to_numpy(float),
+            pts["longitude"].to_numpy(float),
+            pts["region"].to_numpy(),
+            pts["state"].to_numpy(),
+            pred_z,
+            total,
+            mean,
+            anom,
+        )
+    ]
+
+    info = rain_status()
+    return {
+        "origin_year": int(year),
+        "origin_month": int(month),
+        "season": season,
+        "months_covered": _months_covered(month, year),
+        "beyond_test_period": (year, month) > LAST_TESTED_ORIGIN,
+        "available_origins": [f"{y}-{m:02d}" for y, m in s["origins"]],
+        "served_model": info["name"],
+        "served_version": info["version"],
+        "count": len(points),
+        "points": points,
+    }
+
+
+@router.get("/map")
+def map_route(
+    year: Optional[int] = Query(None, ge=1901, le=2100),
+    month: Optional[int] = Query(None, ge=1, le=12),
+    stride: int = Query(1, ge=1, le=4),
+):
+    return _call(map_grid, year, month, stride)
