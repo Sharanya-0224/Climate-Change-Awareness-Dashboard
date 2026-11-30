@@ -27,7 +27,14 @@ Columns:
 
 Rules:
 - Rows with a missing tmean_anom are dropped (nothing is filled).
-- Squares with more than MAX_MISSING_PCT of their months missing are dropped.
+- Squares with more than MAX_MISSING_PCT of their months missing are dropped. The
+  percentage is counted over COVERAGE_YEARS (1951-2024, the period the first model
+  was built on), NOT over all years. Reason: counted over all years, two northern
+  squares (35.5_78.5 and 36.5_75.5, 29.8% missing) slipped under the 30% line when
+  2025 was added, so the set of squares changed just because a year arrived. With a
+  fixed period the same 344 squares are used every time, and a retrained model
+  differs from the one before only by the new data. Adding squares remains possible,
+  as a deliberate change to COVERAGE_YEARS that is written down.
 - CO2 is one value per year (ice core up to 1958, Mauna Loa from 1959), used for
   all 12 months of that year; CO2 changes slowly, and scenarios are yearly.
 - Nino features use only months BEFORE the current month.
@@ -56,6 +63,7 @@ START, END = 1951, 2025        # END: the last year every source reaches (see Ru
 SPLICE_YEAR = 1958          # ice core up to and including this year
 TRAIN_END = 2010
 MAX_MISSING_PCT = 30.0
+COVERAGE_YEARS = (1951, 2024)   # the missing-months rule is counted over these years only (see Rules)
 
 
 def spliced_co2():
@@ -109,9 +117,12 @@ def main():
     india = india[india["year"].between(START, END)]
 
     # Squares with too many missing months
-    pct = india.groupby("cell_id")["tmean_anom"].apply(lambda s: 100 * s.isna().mean())
+    cover = india[india["year"].between(*COVERAGE_YEARS)]
+    pct = cover.groupby("cell_id")["tmean_anom"].apply(lambda s: 100 * s.isna().mean())
+    pct = pct.reindex(sorted(india["cell_id"].unique())).fillna(100.0)   # no rows in the period = all missing
     sparse = sorted(pct[pct > MAX_MISSING_PCT].index)
-    print(f"Dropping {len(sparse)} squares with > {MAX_MISSING_PCT:.0f}% missing: {sparse}")
+    print(f"Dropping {len(sparse)} squares with > {MAX_MISSING_PCT:.0f}% missing in "
+          f"{COVERAGE_YEARS[0]}-{COVERAGE_YEARS[1]}: {sparse}")
     india = india[~india["cell_id"].isin(sparse)]
 
     before = len(india)

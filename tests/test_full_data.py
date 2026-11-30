@@ -42,9 +42,15 @@ def test_full_m3_no_duplicate_square_months(full_m3):
 
 def test_full_m3_every_square_has_enough_months(full_m3):
     """Squares with more than 30% missing months were dropped, so each kept square has at least 70%."""
-    months_per_square = full_m3.groupby("cell_id").size()
-    all_months = 12 * (full_m3["year"].max() - full_m3["year"].min() + 1)     # 888 for 1951-2024
-    assert (months_per_square >= 0.7 * all_months).all(), months_per_square.min()
+    counted = full_m3[full_m3["year"].between(1951, 2024)]     # the rule is counted over 1951-2024 only
+    months_per_square = counted.groupby("cell_id").size()
+    assert (months_per_square >= 0.7 * 888).all(), months_per_square.min()
+
+
+def test_full_m3_always_has_the_same_344_squares(full_m3):
+    """The squares are chosen on 1951-2024 coverage, so a new year of data cannot change the set."""
+    assert full_m3["cell_id"].nunique() == 344
+    assert not {"35.5_78.5", "36.5_75.5"} & set(full_m3["cell_id"])
 
 
 def test_full_m3_years_start_1951_and_have_no_gap(full_m3):
