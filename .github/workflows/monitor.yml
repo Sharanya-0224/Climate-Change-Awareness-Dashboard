@@ -1,20 +1,23 @@
 name: Weekly monitoring
 
-# The retraining loop, without anybody starting it:
-#   1. check the deployed API for data drift
-#   2. check whether new data has arrived since each champion was trained
-#   3. decide (drift + new data -> retrain; drift alone -> alert only; ...)
-#   4. retrain the models the decision selected: exams, quality gates, comparison with
-#      the serving champion. A model that passes is registered as a CHALLENGER.
-# It never changes what the live API serves: a person approves a challenger afterwards. Runs every Monday and can be started by hand (Actions tab ->
-# Weekly monitoring -> Run workflow).
+# The retraining loop, without anybody starting it. Runs every Monday and from the
+# "Run workflow" button. Each numbered job below is one step of the loop, so the run's
+# graph on GitHub reads as a flowchart:
 #
-# It reads the last 1,000 predictions per model that the API on Render sent to
-# Grafana Cloud (Loki), compares them with the training data (Evidently), applies the
-# 30% rule and publishes the result: the dashboard shows it, and DRIFT e-mails the team.
+#   1 Drift check ----\
+#                      >--> 3 Decide --> 4 Retrain (only if selected) --> 5 Run report
+#   2 New data check -/
 #
-# The job is red only when something is BROKEN (a token refused, data missing).
-# Drift, or a quiet week with too few predictions, leaves it green: those are results.
+#   1  do the live inputs still look like the training data?  (Evidently, 30% rule)
+#   2  has new data arrived since each champion was trained?  (data fingerprints)
+#   3  drift + new data -> retrain; drift alone -> alert only; ...   (the decision table)
+#   4  exams, quality gates, comparison with the serving champion; a model that passes
+#      is registered as a CHALLENGER
+#   5  writes the whole run, step by step, on the run's page
+#
+# It never changes what the live API serves: a person approves a challenger afterwards
+# with the "Promote a model" workflow.
+# A job is red only when something is BROKEN. Drift, or a quiet week, are results.
 
 on:
   schedule:
@@ -46,22 +49,22 @@ concurrency:
   group: weekly-monitoring
   cancel-in-progress: false
 
+env:
+  MPLBACKEND: Agg                    # graphs are drawn to files, there is no screen
+  CI_RETRAIN_MODELS: m1,m2,m3        # rain is retrained by its owner, not by this workflow
+
 jobs:
+  # ------------------------------------------------------------------ step 1
   drift:
-    name: Drift check, decision, retraining
+    name: 1 · Drift check
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 20
     env:
       LOKI_URL: ${{ secrets.LOKI_URL }}
       LOKI_USER: ${{ secrets.LOKI_USER }}
       LOKI_READ_TOKEN: ${{ secrets.LOKI_READ_TOKEN }}     # may only read
       LOKI_TOKEN: ${{ secrets.LOKI_TOKEN }}               # may only write
       RAIN_MODEL_DIR: rain_package                        # rain's grid points (region lookup)
-      MLFLOW_TRACKING_URI: ${{ secrets.MLFLOW_TRACKING_URI }}
-      MLFLOW_TRACKING_USERNAME: ${{ secrets.MLFLOW_TRACKING_USERNAME }}
-      MLFLOW_TRACKING_PASSWORD: ${{ secrets.MLFLOW_TRACKING_PASSWORD }}
-      MPLBACKEND: Agg                                     # graphs are drawn to files, there is no screen
-      CI_RETRAIN_MODELS: m1,m2,m3                         # rain is retrained by its owner, not by this job
     steps:
       - name: Get the code
         uses: actions/checkout@v4
@@ -77,8 +80,8 @@ jobs:
         run: pip install -r requirements-monitoring.txt
 
       # The comparison needs the training data, which is in DVC storage (DagsHub), not in git.
-      # One file per model; if one cannot be fetched, that model is reported as an error
-      # below and the others are still checked.
+      # One file per model; if one cannot be fetched, that model is reported as an error and
+      # the others are still checked.
       - name: Fetch the training data to compare against
         env:
           DAGSHUB_USER: ${{ secrets.MLFLOW_TRACKING_USERNAME }}
@@ -93,9 +96,8 @@ jobs:
                    reports/monitoring/rain/reference_dataset.parquet; do
             dvc pull "$f" || echo "::warning::could not fetch $f from DVC storage"
           done
-          ls -l data/model_ready reports/monitoring/rain/reference_dataset.parquet || true
 
-      - name: Run the drift check for every model
+      - name: Compare the live predictions with the training data, every model
         env:
           IN_MODELS: ${{ github.event.inputs.models || 'all' }}
           IN_HOURS: ${{ github.event.inputs.hours || '168' }}
@@ -106,12 +108,83 @@ jobs:
           python src/monitoring/weekly_monitor.py --models "$IN_MODELS" --hours "$IN_HOURS" \
             --out-dir monitor_out $PUBLISH
 
-      # Steps 2 and 3: has new data arrived since each champion was trained, and what follows
-      # from drift + new data (the decision table in retrain_trigger.py). --dry-run: this step
-      # only DECIDES and records; it hands the models to retrain to the next step.
-      - name: "Decide per model: retrain, alert only, or nothing"
-        id: decide
+      - name: Hand the drift results to the next steps
         if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: step1-drift
+          path: monitor_out
+          if-no-files-found: ignore
+          retention-days: 30
+
+  # ------------------------------------------------------------------ step 2
+  newdata:
+    name: 2 · New data check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      MLFLOW_TRACKING_URI: ${{ secrets.MLFLOW_TRACKING_URI }}
+      MLFLOW_TRACKING_USERNAME: ${{ secrets.MLFLOW_TRACKING_USERNAME }}
+      MLFLOW_TRACKING_PASSWORD: ${{ secrets.MLFLOW_TRACKING_PASSWORD }}
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-monitoring.txt
+
+      - name: Install libraries
+        run: pip install -r requirements-monitoring.txt
+
+      # Reads only two small things: the fingerprint stored on each champion in the registry,
+      # and the fingerprint of the data now (dvc.lock, in git). No data is downloaded.
+      - name: Compare each champion's data fingerprint with the data now
+        run: python src/monitoring/data_check.py
+
+  # ------------------------------------------------------------------ step 3
+  decide:
+    name: 3 · Decide
+    needs: [drift, newdata]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      retrain: ${{ steps.decide.outputs.retrain }}
+    env:
+      LOKI_URL: ${{ secrets.LOKI_URL }}
+      LOKI_USER: ${{ secrets.LOKI_USER }}
+      LOKI_TOKEN: ${{ secrets.LOKI_TOKEN }}
+      MLFLOW_TRACKING_URI: ${{ secrets.MLFLOW_TRACKING_URI }}
+      MLFLOW_TRACKING_USERNAME: ${{ secrets.MLFLOW_TRACKING_USERNAME }}
+      MLFLOW_TRACKING_PASSWORD: ${{ secrets.MLFLOW_TRACKING_PASSWORD }}
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-monitoring.txt
+
+      - name: Install libraries
+        run: pip install -r requirements-monitoring.txt
+
+      - name: Take the drift results from step 1
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: step1-drift
+          path: monitor_out
+
+      # --dry-run: this step only DECIDES and records. It hands the models to retrain to step 4.
+      - name: Apply the decision table to every model
+        id: decide
         env:
           IN_PUBLISH: ${{ github.event.inputs.publish }}
         run: |
@@ -120,14 +193,81 @@ jobs:
           python src/monitoring/retrain_trigger.py --model all --dry-run --out-dir monitor_out \
             --ci-retrain "$CI_RETRAIN_MODELS" $PUBLISH
 
-      # Step 4: the real retraining, only for the models the decision selected.
+      - name: Hand the decisions to the next steps
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: step3-decisions
+          path: monitor_out/retraining_log.csv
+          if-no-files-found: ignore
+          retention-days: 30
+
+  # ------------------------------------------------------------------ step 4
+  retrain:
+    name: 4 · Retrain (only if selected)
+    needs: decide
+    # runs when the table selected a model (and retraining is not switched off), or a person forced one
+    if: >-
+      always() && needs.decide.result == 'success' &&
+      ((needs.decide.outputs.retrain != '' && github.event.inputs.retrain != 'false')
+       || github.event.inputs.force != '')
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      LOKI_URL: ${{ secrets.LOKI_URL }}
+      LOKI_USER: ${{ secrets.LOKI_USER }}
+      LOKI_TOKEN: ${{ secrets.LOKI_TOKEN }}
+      MLFLOW_TRACKING_URI: ${{ secrets.MLFLOW_TRACKING_URI }}
+      MLFLOW_TRACKING_USERNAME: ${{ secrets.MLFLOW_TRACKING_USERNAME }}
+      MLFLOW_TRACKING_PASSWORD: ${{ secrets.MLFLOW_TRACKING_PASSWORD }}
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-monitoring.txt
+
+      - name: Install libraries
+        run: pip install -r requirements-monitoring.txt
+
+      - name: Fetch the training data
+        env:
+          DAGSHUB_USER: ${{ secrets.MLFLOW_TRACKING_USERNAME }}
+          DAGSHUB_TOKEN: ${{ secrets.MLFLOW_TRACKING_PASSWORD }}
+        run: |
+          dvc remote modify --local origin auth basic
+          dvc remote modify --local origin user "$DAGSHUB_USER"
+          dvc remote modify --local origin password "$DAGSHUB_TOKEN"
+          for f in data/model_ready/m1_emissions.csv \
+                   data/model_ready/m2_co2_growth.csv \
+                   data/model_ready/m3_india_temp.csv; do
+            dvc pull "$f" || echo "::warning::could not fetch $f from DVC storage"
+          done
+
+      - name: Take the drift results from step 1
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: step1-drift
+          path: monitor_out
+
+      - name: Take the decisions from step 3
+        uses: actions/download-artifact@v4
+        with:
+          name: step3-decisions
+          path: monitor_out
+
       # Training script (exams + champion rule) -> refit on all years -> quality gates ->
       # comparison with the serving champion -> registered as CHALLENGER. If a gate fails,
       # nothing is registered and this step is red. The champion is never touched here.
       - name: Retrain the models the decision selected
-        if: steps.decide.outputs.retrain != '' && github.event.inputs.retrain != 'false'
+        if: needs.decide.outputs.retrain != '' && github.event.inputs.retrain != 'false'
         env:
-          RETRAIN: ${{ steps.decide.outputs.retrain }}
+          RETRAIN: ${{ needs.decide.outputs.retrain }}
           IN_PUBLISH: ${{ github.event.inputs.publish }}
         run: |
           PUBLISH="--publish"
@@ -153,20 +293,76 @@ jobs:
           if [ "$IN_PUBLISH" = "false" ]; then PUBLISH=""; fi
           python src/monitoring/retrain_trigger.py --model "$FORCE" --force --out-dir monitor_out $PUBLISH
 
-      # The readable account of this run, added to the run's page: the data fingerprints behind
-      # each "new data" answer, what retraining tried and produced, and every version's history.
-      - name: Write the run report
+      - name: Hand the retraining results to the report
         if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: step4-retraining
+          path: |
+            monitor_out/retraining_log.csv
+            reports/models
+            reports/registry
+          if-no-files-found: ignore
+          retention-days: 30
+
+  # ------------------------------------------------------------------ step 5
+  report:
+    name: 5 · Run report
+    needs: [drift, newdata, decide, retrain]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      MLFLOW_TRACKING_URI: ${{ secrets.MLFLOW_TRACKING_URI }}
+      MLFLOW_TRACKING_USERNAME: ${{ secrets.MLFLOW_TRACKING_USERNAME }}
+      MLFLOW_TRACKING_PASSWORD: ${{ secrets.MLFLOW_TRACKING_PASSWORD }}
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-monitoring.txt
+
+      - name: Install libraries
+        run: pip install -r requirements-monitoring.txt
+
+      # Collected in the order the steps ran, so a later step's file replaces an earlier one's.
+      - name: Take the drift results from step 1
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: step1-drift
+          path: monitor_out
+
+      - name: Take the decisions from step 3
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: step3-decisions
+          path: monitor_out
+
+      - name: Take the retraining results from step 4 (if it ran)
+        if: needs.retrain.result == 'success' || needs.retrain.result == 'failure'
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: step4-retraining
+          path: .
+
+      # The whole run, step by step, on the run's page: drift, fingerprints, decision, what
+      # retraining tried and produced, what happens next, and every version's history.
+      - name: Write the run report on this page
         run: python src/monitoring/run_report.py --out-dir monitor_out
 
-      - name: Keep the reports (Evidently pages and the summary)
+      - name: Keep the report and the Evidently pages
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: monitoring-run
-          path: |
-            monitor_out
-            reports/models
-            reports/registry
+          path: monitor_out
           if-no-files-found: ignore
           retention-days: 30

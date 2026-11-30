@@ -26,12 +26,11 @@ Each model ends in one of four results:
 Only "error" makes the job fail (red). Drift is a finding, not a failure of the job:
 the job did its work, and people hear about drift through the dashboard and e-mail.
 
-Writes <out-dir>/weekly_summary.json (the next steps of the loop read it) and, on
-GitHub, a table on the run's summary page.
+Writes <out-dir>/weekly_summary.json. The next steps of the loop read it, and
+run_report.py turns it into "Step 1" of the run's page on GitHub.
 """
 import argparse
 import json
-import os
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -141,11 +140,7 @@ def main(argv=None):
         print(f"unknown model(s) {unknown}; use all or any of {model_specs.KEYS}")
         return 2
     summary = run(keys, a.hours, a.env, a.out_dir, a.publish)
-    text = as_markdown(summary)
-    print(text)
-    if os.getenv("GITHUB_STEP_SUMMARY"):          # GitHub shows this file on the run's page
-        with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
-            f.write(text)
+    print(as_markdown(summary))      # for the step's log; the run's page is written by run_report.py
     return 1 if any(r["result"] == "error" for r in summary["results"]) else 0
 
 

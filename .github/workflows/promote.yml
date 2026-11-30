@@ -1,0 +1,116 @@
+name: Promote a model
+
+# One human decision about one model: approve the waiting challenger, reject it, or
+# roll back to the previous champion. Started by hand only (Actions -> Promote a model
+# -> Run workflow). The pipeline (Weekly monitoring) never does any of this by itself.
+#
+#   approve   the challenger becomes champion        -> the API is rebuilt and redeployed
+#   rollback  the previous champion is champion again -> the API is rebuilt and redeployed
+#   reject    the challenger is turned down           -> nothing live changes
+#   status    look only
+#
+# The run's page shows every step: the request, the registry before, each check, what
+# was done (or why it was refused), the registry after with the version history, the
+# deploy, and finally which version the live API answers with.
+# Who decided is the GitHub user who pressed the button; it is recorded in the registry.
+
+on:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: "Model"
+        type: choice
+        options: [m1, m2, m3, rain]
+        required: true
+      action:
+        description: "What to do"
+        type: choice
+        options: [status, approve, reject, rollback]
+        default: status
+        required: true
+      reason:
+        description: "Why (required for reject and rollback; recorded in the registry)"
+        default: ""
+      allow_rebuild:
+        description: "With reject: the pipeline may build the same data again"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: promote-a-model          # one decision at a time
+  cancel-in-progress: false
+
+jobs:
+  decide:
+    name: "Decision: check, then change the registry"
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      deploy: ${{ steps.act.outputs.deploy }}
+      champion: ${{ steps.act.outputs.champion }}
+    env:
+      MLFLOW_TRACKING_URI: ${{ secrets.MLFLOW_TRACKING_URI }}
+      MLFLOW_TRACKING_USERNAME: ${{ secrets.MLFLOW_TRACKING_USERNAME }}
+      MLFLOW_TRACKING_PASSWORD: ${{ secrets.MLFLOW_TRACKING_PASSWORD }}
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-monitoring.txt
+
+      - name: Install libraries
+        run: pip install -r requirements-monitoring.txt
+
+      - name: Carry out the decision and write it on this page
+        id: act
+        env:
+          IN_MODEL: ${{ github.event.inputs.model }}
+          IN_ACTION: ${{ github.event.inputs.action }}
+          IN_REASON: ${{ github.event.inputs.reason }}
+          IN_ALLOW_REBUILD: ${{ github.event.inputs.allow_rebuild }}
+          ASKED_BY: ${{ github.actor }}
+        run: |
+          if [ "$IN_ACTION" = "reject" ] || [ "$IN_ACTION" = "rollback" ]; then
+            if [ -z "$IN_REASON" ]; then echo "::error::give a reason for $IN_ACTION"; exit 2; fi
+          fi
+          EXTRA=""
+          if [ "$IN_ALLOW_REBUILD" = "true" ]; then EXTRA="--allow-rebuild"; fi
+          python src/models/promotion_page.py "$IN_ACTION" "$IN_MODEL" --by "$ASKED_BY" \
+            --reason "$IN_REASON" $EXTRA
+
+  # Only when the champion changed: build, test, publish and deploy the API with it.
+  # This is the same CI that runs on every push, called from here.
+  deploy:
+    name: Rebuild and deploy the API with the new champion
+    needs: decide
+    if: needs.decide.outputs.deploy == 'true'
+    uses: ./.github/workflows/ci.yml
+    with:
+      deploy: true
+    secrets: inherit
+
+  verify:
+    name: Confirm the live API serves the new champion
+    needs: [decide, deploy]
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v4
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Ask the live API which version it serves
+        env:
+          IN_MODEL: ${{ github.event.inputs.model }}
+          CHAMPION: ${{ needs.decide.outputs.champion }}
+        run: python src/models/check_live_version.py "$IN_MODEL" "$CHAMPION"

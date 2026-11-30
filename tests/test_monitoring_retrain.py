@@ -232,8 +232,8 @@ def test_only_selected_and_allowed_models_are_handed_to_the_retrain_step(tmp_pat
     selected = retrain_trigger.write_for_github(rows, ["m1", "m2", "m3"])
     assert selected == ["m3"]                                   # rain is its owner's to retrain
     assert out.read_text() == "retrain=m3\n"
-    text = page.read_text()
-    assert "| m3 | yes | yes | **retrain urgent** | dry run | why |" in text and "| rain |" in text
+    assert not page.exists()                                    # the run's page belongs to run_report.py
+    assert "| m3 | yes | yes | **retrain urgent** | dry run | why |" in retrain_trigger.as_markdown(rows)
 
 
 def test_nothing_is_handed_over_when_nothing_was_selected(tmp_path, monkeypatch):

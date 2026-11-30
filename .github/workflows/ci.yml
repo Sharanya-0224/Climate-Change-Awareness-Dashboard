@@ -5,6 +5,14 @@ on:
     branches: [india-climate, main]
   pull_request:
   workflow_dispatch:
+  # Called by "Promote a model" after an approval or a rollback: the champion in the
+  # registry changed, so the image is rebuilt with it and deployed (deploy: true).
+  workflow_call:
+    inputs:
+      deploy:
+        description: "Publish the image and deploy it, as a push does"
+        type: boolean
+        default: false
 
 jobs:
   test:
@@ -83,14 +91,14 @@ jobs:
 
       # ---- CD part 1: publish the image that just passed every check ----
       - name: Log in to Docker Hub
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' || inputs.deploy == true
         uses: docker/login-action@v3
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Push the tested image to Docker Hub
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' || inputs.deploy == true
         run: |
           docker tag climate-api:latest $IMAGE:latest
           docker tag climate-api:latest $IMAGE:${{ github.sha }}
@@ -101,7 +109,7 @@ jobs:
   deploy:
     name: Deploy to Render
     needs: docker
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' || inputs.deploy == true
     runs-on: ubuntu-latest
     env:
       RENDER_DEPLOY_HOOK: ${{ secrets.RENDER_DEPLOY_HOOK }}

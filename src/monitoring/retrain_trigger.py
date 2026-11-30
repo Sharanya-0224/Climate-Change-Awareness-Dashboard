@@ -220,12 +220,9 @@ def as_markdown(rows):
 
 
 def write_for_github(rows, ci_retrain):
-    """On GitHub Actions: show the decisions on the run's page and tell the next step which
-    models to retrain (only those the table selected AND the job is allowed to retrain)."""
+    """On GitHub Actions: tell the next step which models to retrain (only those the table
+    selected AND the job is allowed to retrain). The run's page is written by run_report.py."""
     import os
-    if os.getenv("GITHUB_STEP_SUMMARY"):
-        with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
-            f.write(as_markdown(rows))
     selected = [r["model"] for r in rows
                 if r["decision"] in RETRAIN_DECISIONS and r["action"] == "dry_run" and r["model"] in ci_retrain]
     if os.getenv("GITHUB_OUTPUT"):
