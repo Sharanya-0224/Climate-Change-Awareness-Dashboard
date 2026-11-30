@@ -12,6 +12,16 @@ Run from the repo root:
 Output:
     data/processed_drivers/global_carbon_budget.csv
 
+Source edition: Global Carbon Budget 2026 (downloaded 30 Nov 2026 from
+globalcarbonbudget.org; the 2025 edition stays in data/raw for the record).
+
+LAST_OBSERVED_YEAR: each edition's table ends with one row that is a PROJECTION for
+the edition's own year, not a measurement (the 2026 edition has a 2026 row; its budget
+imbalance is exactly 0, which a measured year never is). A projection is somebody
+else's forecast, so it must never be used as training data. Rows after
+LAST_OBSERVED_YEAR are dropped and the script says which. When a new edition is
+brought in, set LAST_OBSERVED_YEAR to that edition's year minus one.
+
 Units: GtC per year (billion tonnes of carbon, not CO2).
 GTC_PER_PPM below is the standard conversion from memory; the script prints
 the sheet's own notes so it can be checked against the source.
@@ -21,7 +31,8 @@ from pathlib import Path
 
 import pandas as pd
 
-SRC = Path("data/raw/emissions/Global_Carbon_Budget_2025_v1.0.xlsx")
+SRC = Path("data/raw/emissions/Global_Carbon_Budget_2026.xlsx")
+LAST_OBSERVED_YEAR = 2025            # the 2026 edition's 2026 row is a projection: never used
 SHEET = "Global Carbon Budget"
 HEADER_ROW = 21                      # row with the column names (0-based)
 MLO = Path("data/raw/co2_annmean_mlo.txt")           # Mauna Loa annual mean CO2
@@ -50,6 +61,16 @@ def load_nino_annual():
     return g["mean"].rename("nino34").rename_axis("year").reset_index()
 
 
+def drop_projections(df, last_observed=LAST_OBSERVED_YEAR):
+    """Keep measured years only. The edition's own year (and anything later) is a
+    projection, never a measurement, so it is removed and reported."""
+    later = sorted(int(y) for y in df.loc[df["year"] > last_observed, "year"])
+    if later:
+        print(f"Dropped projection row(s), not measurements: {later} "
+              f"(last observed year = {last_observed})")
+    return df[df["year"] <= last_observed].copy()
+
+
 def main():
     notes = pd.read_excel(SRC, sheet_name=SHEET, header=None, nrows=HEADER_ROW)
     print("Sheet notes (check units and the ppm conversion):")
@@ -65,6 +86,7 @@ def main():
     df["year"] = df["year"].astype(int)
     for c in NAMES[1:]:
         df[c] = pd.to_numeric(df[c], errors="raise")
+    df = drop_projections(df)
 
     # Derived
     df["total_emissions"] = df["fossil_emissions"] + df["land_use_emissions"]

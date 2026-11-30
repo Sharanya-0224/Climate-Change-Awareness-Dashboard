@@ -25,7 +25,7 @@ stages:
     deps:
     - data/raw/co2_annmean_mlo.txt
     - data/raw/detrend.nino34.ascii.txt
-    - data/raw/emissions/Global_Carbon_Budget_2025_v1.0.xlsx
+    - data/raw/emissions/Global_Carbon_Budget_2026.xlsx
     - src/data/build_global_budget.py
     outs:
     - data/processed_drivers/global_carbon_budget.csv

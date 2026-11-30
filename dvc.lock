@@ -63,19 +63,19 @@ stages:
       hash: md5
       md5: 9fdf489dc6c1212c0c537cbdcee1f534
       size: 30328
-    - path: data/raw/emissions/Global_Carbon_Budget_2025_v1.0.xlsx
+    - path: data/raw/emissions/Global_Carbon_Budget_2026.xlsx
       hash: md5
-      md5: 8fce72b5ea636fca11c44ae503a8d31c
-      size: 480363
+      md5: 3ecc9a0998550d97ee28b398c0795318
+      size: 557219
     - path: src/data/build_global_budget.py
       hash: md5
-      md5: dcccb733067ae2c4d3e3269f1b6286df
-      size: 4771
+      md5: 9761328bd88746a4026f4a76834ef2c5
+      size: 5999
     outs:
     - path: data/processed_drivers/global_carbon_budget.csv
       hash: md5
-      md5: ca0e264af6ea474c04ffd7f80e2010c3
-      size: 13730
+      md5: a93ee27b7530bcb18e140db7c53a9e90
+      size: 13823
   features_m1:
     cmd: python3 src/features/features_m1_emissions.py
     deps:
@@ -97,8 +97,8 @@ stages:
     deps:
     - path: data/processed_drivers/global_carbon_budget.csv
       hash: md5
-      md5: ca0e264af6ea474c04ffd7f80e2010c3
-      size: 13730
+      md5: a93ee27b7530bcb18e140db7c53a9e90
+      size: 13823
     - path: src/features/features_m2_co2.py
       hash: md5
       md5: d85940f542fe494a9f2b4eb195c88b8d
@@ -106,8 +106,8 @@ stages:
     outs:
     - path: data/model_ready/m2_co2_growth.csv
       hash: md5
-      md5: 1cc3a0494156c9b79f7e87bfa5d4c2a2
-      size: 6889
+      md5: 78e83834afbf3ab29838ea17210fde36
+      size: 6880
   features_m3:
     cmd: python3 src/features/features_m3_india_temp.py
     deps:

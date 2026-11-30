@@ -132,7 +132,7 @@ def prepare_m2():
     persist = df[m2.TARGET].shift(1)
 
     # honest numbers: fit on train years, predict the unseen years
-    cutoff, end = m2.EXAMS[-1]
+    cutoff, end = m2.use_latest_year(df)      # the final exam tests up to the newest year
     train, test = df[df[m2.YEAR] <= cutoff], df[(df[m2.YEAR] > cutoff) & (df[m2.YEAR] <= end)]
     test_pred, _ = m2.predict(champ, spec, train, test, persist)
 

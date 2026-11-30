@@ -40,8 +40,17 @@ TARGET = "growth_ppm"
 YEAR = "year"
 
 # Walk-forward exams: (last training year, last test year).
-# Third exam = the final holdout (train <= 2009, test 2010-2024).
+# Third exam = the final holdout (train <= 2009, test 2010 up to the newest year in the data).
 EXAMS = [(1990, 2002), (2000, 2012), (2009, 2024)]
+
+
+def use_latest_year(df):
+    """The FINAL exam always tests up to the last year in the data, so when a new year
+    arrives the exam covers it too (2010-2025, ...). The training cut-offs never move,
+    so results stay comparable between retrainings. Called by this script and by
+    register_champions.py, so both use the same test years."""
+    EXAMS[-1] = (EXAMS[-1][0], int(df[YEAR].max()))
+    return EXAMS[-1]
 
 # Champion rule, fixed in advance (same spirit as Model 1):
 REFERENCE = "linear_emissions"
@@ -147,6 +156,8 @@ def main():
     before = len(df)
     df = df.dropna(subset=sorted(needed)).sort_values(YEAR).reset_index(drop=True)
     print(f"Rows: {before} -> {len(df)} after dropping rows with missing values")
+    use_latest_year(df)
+    print(f"Exams (train up to, test up to): {EXAMS}")
 
     persist_all = df[TARGET].shift(1)  # last year's actual rise
 
