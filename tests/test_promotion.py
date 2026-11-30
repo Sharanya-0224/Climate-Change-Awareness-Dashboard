@@ -206,3 +206,44 @@ def test_a_model_that_does_not_exist_is_an_error_not_no_alias():
     registry = DagsHubLike()                                   # empty registry
     with pytest.raises(RuntimeError, match="RESOURCE_DOES_NOT_EXIST: model"):
         promotion.version_with_alias(registry, "typo_model", "champion")
+
+
+# ---------------------------------------------------------------- reject, but let the pipeline rebuild
+def test_reject_is_final_for_the_data_unless_rebuild_is_allowed(registry):
+    r = promotion.reject(registry, "m3", by="sara", reason="model looks off", now="t")
+    assert registry.tags[(NAME, "3")]["rebuild_allowed"] == "false" and r["rebuild_allowed"] is False
+
+
+def test_reject_with_allow_rebuild_is_recorded(registry):
+    r = promotion.reject(registry, "m3", by="sara", reason="built on a laptop while testing", now="t",
+                         allow_rebuild=True)
+    tags = registry.tags[(NAME, "3")]
+    assert tags["promotion_status"] == "rejected" and tags["rebuild_allowed"] == "true" and r["rebuild_allowed"]
+    assert registry.aliases == {(NAME, "champion"): "2"}             # the champion is untouched either way
+
+
+# ---------------------------------------------------------------- every command prints its own result
+def test_command_line_reject_and_rollback_print_without_error(registry, monkeypatch, capsys):
+    """Found on 30 Nov 2026: reject did its work, then crashed while printing. Each action is run here."""
+    monkeypatch.setattr(promotion, "_client", lambda: registry)
+    assert promotion.main(["reject", "m3", "--by", "sara", "--reason", "laptop build", "--allow-rebuild"]) == 0
+    out = capsys.readouterr().out
+    assert "REJECTED" in out and "version 3" in out and "may build this data again" in out
+    registry.set_registered_model_alias(NAME, "challenger", "4")
+    registry.tags[(NAME, "4")] = dict(GOOD)
+    assert promotion.main(["approve", "m3", "--by", "sara"]) == 0
+    assert "APPROVED" in capsys.readouterr().out
+    assert promotion.main(["rollback", "m3", "--by", "sara", "--reason", "demo"]) == 0
+    out = capsys.readouterr().out
+    assert "ROLLED BACK" in out and "version 2 again" in out
+
+
+def test_history_lists_every_version_with_what_happened(registry, monkeypatch, capsys):
+    monkeypatch.setattr(promotion, "_client", lambda: registry)       # this stand-in cannot list: numbers are walked
+    promotion.reject(registry, "m3", by="sara", reason="laptop build", now="t", allow_rebuild=True)
+    rows = promotion.history(registry, "m3", limit=3)
+    assert [r["version"] for r in rows] == ["3", "2", "1"]
+    assert rows[1]["role"] == "champion" and rows[0]["tags"]["promotion_status"] == "rejected"
+    assert promotion.main(["history", "m3"]) == 0
+    out = capsys.readouterr().out
+    assert "version 2   <- champion" in out and "rejection_reason" in out and "laptop build" in out

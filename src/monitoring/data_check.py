@@ -39,7 +39,11 @@ SRC = Path(__file__).resolve().parents[1]
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
+if str(SRC / "models") not in sys.path:
+    sys.path.insert(0, str(SRC / "models"))
+
 from monitoring import models as model_specs     # noqa: E402
+import promotion                                 # noqa: E402  (src/models/promotion.py: aliases and tags)
 
 ALIAS = "champion"
 REGISTERED = {"m1": "m1_country_emissions", "m2": "m2_co2_growth",
@@ -97,9 +101,38 @@ def champion_fingerprint(key, client=None):
     return str(version.version), next((tags[t] for t in FINGERPRINT_TAGS if tags.get(t)), None)
 
 
+def already_tried(key, data_now, champion_version, client=None):
+    """Has a version OTHER than the champion already been built from exactly this data?
+    Returns {"version", "status"} or None.
+
+    Without this, the loop would retrain again every week while a challenger waits for
+    approval (the champion's data is still the old one), and would re-propose a model
+    that a person has just rejected or rolled back. One build per data version is enough;
+    trying again is a person's decision (--force)."""
+    client = client or _client()
+    name = REGISTERED[key]
+    versions = set()
+    challenger = promotion.version_with_alias(client, name, promotion.CHALLENGER)
+    if challenger:
+        versions.add(challenger)
+    try:                                          # every version, where the server can list them
+        versions.update(str(v.version) for v in client.search_model_versions(f"name='{name}'"))
+    except Exception:
+        pass                                      # then only the waiting challenger is checked
+    for version in sorted(versions, key=int, reverse=True):
+        if version == str(champion_version):
+            continue
+        tags = promotion.tags_of(client, name, version)
+        if tags.get("promotion_status") == promotion.REJECTED and tags.get("rebuild_allowed") == "true":
+            continue                              # rejected for HOW it was built: building again is allowed
+        if any(tags.get(t) == data_now for t in FINGERPRINT_TAGS):
+            return {"version": version, "status": tags.get("promotion_status") or "unknown"}
+    return None
+
+
 def new_data(key, client=None, lock_path=LOCK):
     out = {"model": key, "new_data": None, "champion_version": None, "trained_on": None,
-           "data_now": None, "note": ""}
+           "data_now": None, "already_tried": None, "note": ""}
     try:
         out["champion_version"], out["trained_on"] = champion_fingerprint(key, client)
     except Exception as e:
@@ -118,6 +151,11 @@ def new_data(key, client=None, lock_path=LOCK):
         out["new_data"] = out["data_now"] != out["trained_on"]
         out["note"] = ("data changed since the champion was trained" if out["new_data"]
                        else "champion was trained on the current data") + f"; current from {where}"
+        if out["new_data"]:
+            try:
+                out["already_tried"] = already_tried(key, out["data_now"], out["champion_version"], client)
+            except Exception as e:
+                out["note"] += f"; could not check earlier versions ({e.__class__.__name__})"
     return out
 
 
@@ -131,6 +169,9 @@ def main(argv=None):
         r = new_data(key)
         print(f"{key}: new data? {words[r['new_data']]}   (champion v{r['champion_version']})")
         print(f"   trained on: {r['trained_on']}\n   data now  : {r['data_now']}\n   {r['note']}")
+        if r.get("already_tried"):
+            t = r["already_tried"]
+            print(f"   already built from this data: version {t['version']} ({t['status']})")
     return 0
 
 

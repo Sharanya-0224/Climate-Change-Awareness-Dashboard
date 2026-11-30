@@ -5,6 +5,7 @@ Step 4 of the retraining loop: a retrained model does not replace the champion b
 itself. It waits as a CHALLENGER until a person approves it.
 
     python3 src/models/promotion.py status   m3
+    python3 src/models/promotion.py history  m3      # every version and what happened to it
     python3 src/models/promotion.py approve  m3 --by sara
     python3 src/models/promotion.py reject   m3 --by sara --reason "report card looks off"
     python3 src/models/promotion.py rollback m3 --by sara --reason "live errors after deploy"
@@ -25,7 +26,12 @@ The contract (the same for all four models, rain included)
     final_exam_skill_pct, champion_model     for the dashboard
   approve() adds   promotion_status=approved, approved_by, approved_at,
                    previous_champion_version   (and marks the old one "replaced")
-  reject()  sets   promotion_status=rejected, rejected_by, rejected_at, rejection_reason
+  reject()  sets   promotion_status=rejected, rejected_by, rejected_at, rejection_reason,
+                   rebuild_allowed. Normally a rejected build is final for its data: the
+                   pipeline does not build that data again by itself. --allow-rebuild is for
+                   a rejection that is about HOW the version was built, not about the model
+                   (for example "built on a laptop while testing"): the pipeline may then
+                   build the same data again on its next run.
   rollback() moves "champion" back to previous_champion_version and marks the version
                    it leaves as rolled_back (with who, when and why)
 
@@ -169,9 +175,10 @@ def approve(client, key, by, now=None):
             "by": by, "at": now}
 
 
-def reject(client, key, by, reason="", now=None):
+def reject(client, key, by, reason="", now=None, allow_rebuild=False):
     """Turn the challenger down. The champion is untouched; the version stays in the
-    registry (nothing is deleted) with the reason."""
+    registry (nothing is deleted) with the reason. allow_rebuild=True lets the pipeline
+    build the same data again (see the contract above)."""
     name, now = REGISTERED[key], now or _now()
     if not str(by or "").strip():
         raise PromotionError("say who rejects (--by)")
@@ -180,10 +187,12 @@ def reject(client, key, by, reason="", now=None):
         raise PromotionError(f"{name} has no challenger to reject")
     client.delete_registered_model_alias(name, CHALLENGER)
     for k, v in {"promotion_status": REJECTED, "rejected_by": by, "rejected_at": now,
-                 "rejection_reason": reason[:500]}.items():
+                 "rejection_reason": reason[:500],
+                 "rebuild_allowed": "true" if allow_rebuild else "false"}.items():
         client.set_model_version_tag(name, version, k, v)
     return {"model": key, "name": name, "action": "rejected", "version": version,
-            "champion": version_with_alias(client, name, CHAMPION), "by": by, "at": now}
+            "champion": version_with_alias(client, name, CHAMPION), "by": by, "at": now,
+            "rebuild_allowed": bool(allow_rebuild)}
 
 
 def rollback(client, key, by, reason="", now=None):
@@ -210,9 +219,48 @@ def rollback(client, key, by, reason="", now=None):
             "rolled_back_version": current, "by": by, "at": now}
 
 
+def history(client, key, limit=50):
+    """Every version of the model, newest first, with what happened to it. This is the
+    audit trail: who approved, rejected or rolled back which version, when and why."""
+    name = REGISTERED[key]
+    try:
+        numbers = sorted({int(v.version) for v in client.search_model_versions(f"name='{name}'")})
+    except Exception:                 # a server that cannot list: walk the numbers until one is missing
+        numbers = []
+        for n in range(1, limit + 1):
+            try:
+                client.get_model_version(name, str(n))
+            except Exception:
+                break
+            numbers.append(n)
+    champion, challenger = (version_with_alias(client, name, a) for a in (CHAMPION, CHALLENGER))
+    rows = []
+    for n in reversed(numbers):
+        tags = tags_of(client, name, str(n))
+        role = "champion" if str(n) == champion else "challenger" if str(n) == challenger else ""
+        rows.append({"version": str(n), "role": role, "tags": tags})
+    return rows
+
+
+HISTORY_SHOW = ["promotion_status", "champion_model", "final_exam_skill_pct", "data_md5", "dataset_md5",
+                "compared_with_version", "approved_by", "approved_at", "previous_champion_version",
+                "rejected_by", "rejected_at", "rejection_reason", "rebuild_allowed",
+                "rolled_back_by", "rolled_back_at", "rollback_reason", "replaced_by_version"]
+
+
+def _print_history(key, rows):
+    print(f"{REGISTERED[key]}: {len(rows)} version(s), newest first")
+    for r in rows:
+        print(f"  version {r['version']}" + (f"   <- {r['role']}" if r["role"] else ""))
+        for k in HISTORY_SHOW:
+            if r["tags"].get(k) not in (None, ""):
+                print(f"      {k:<26} {r['tags'][k]}")
+
+
 # ---------------------------------------------------------------- command line
 SHOW = ["promotion_status", "champion_model", "final_exam_skill_pct", "gates", "gates_passed",
         "compared_with_version", "comparison_note", "approved_by", "approved_at",
+        "rejected_by", "rejected_at", "rejection_reason", "rebuild_allowed",
         "previous_champion_version", "data_md5", "dataset_md5"]
 
 
@@ -231,28 +279,37 @@ def _print_status(s):
 
 def main(argv=None):
     p = argparse.ArgumentParser(description="Approve, reject or roll back a model version")
-    p.add_argument("action", choices=["status", "approve", "reject", "rollback"])
+    p.add_argument("action", choices=["status", "history", "approve", "reject", "rollback"])
     p.add_argument("model", choices=list(REGISTERED))
     p.add_argument("--by", default="", help="who decides (GitHub name); recorded on the version")
     p.add_argument("--reason", default="", help="why (reject and rollback)")
+    p.add_argument("--allow-rebuild", action="store_true",
+                   help="with reject: the pipeline may build the same data again on its next run")
     a = p.parse_args(argv)
     client = _client()
     try:
         if a.action == "status":
             _print_status(status(client, a.model))
             return 0
+        if a.action == "history":
+            _print_history(a.model, history(client, a.model))
+            return 0
         result = {"approve": lambda: approve(client, a.model, a.by),
-                  "reject": lambda: reject(client, a.model, a.by, a.reason),
+                  "reject": lambda: reject(client, a.model, a.by, a.reason, allow_rebuild=a.allow_rebuild),
                   "rollback": lambda: rollback(client, a.model, a.by, a.reason)}[a.action]()
     except PromotionError as e:
         print(f"REFUSED: {e}")
         return 1
-    print({"approved": f"APPROVED: {result['name']} version {result['champion']} is now champion "
-                       f"(was version {result['previous_champion']}), by {result['by']}",
-           "rejected": f"REJECTED: {result['name']} version {result.get('version')}; champion stays "
-                       f"version {result['champion']}, by {result['by']}",
-           "rolled_back": f"ROLLED BACK: {result['name']} champion is version {result['champion']} again "
-                          f"(version {result.get('rolled_back_version')} set aside), by {result['by']}"}[result["action"]])
+    if result["action"] == "approved":
+        print(f"APPROVED: {result['name']} version {result['champion']} is now champion "
+              f"(was version {result['previous_champion']}), by {result['by']}")
+    elif result["action"] == "rejected":
+        print(f"REJECTED: {result['name']} version {result['version']}; champion stays "
+              f"version {result['champion']}, by {result['by']}"
+              + ("; the pipeline may build this data again" if result.get("rebuild_allowed") else ""))
+    else:
+        print(f"ROLLED BACK: {result['name']} champion is version {result['champion']} again "
+              f"(version {result['rolled_back_version']} set aside), by {result['by']}")
     if result["action"] != "rejected":
         print("The live API changes only after the deploy job runs (it downloads the champion).")
     return 0

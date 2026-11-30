@@ -23,6 +23,12 @@ What it does
                                                outside the training range stay flagged.
 
      Drift alone never retrains. Retraining on unchanged data rebuilds the same model.
+
+     One more rule: one build per data version. If a version was already built from the
+     current data, the loop does not build another:
+        awaiting_approval   that version is a challenger waiting for a person
+        already_tried       that version was rejected or rolled back by a person
+     Trying again is then a person's decision (--force).
   4. On a retrain decision (or --force): runs the model's RETRAIN_COMMAND, which is
      the training script (exams + champion rule) and then register_champions.py
      (refit on all years + quality gates). If a gate fails, it stops with an error
@@ -69,7 +75,9 @@ LOG_FIELDS = ["ts", "model", "trigger", "drift_checked_at", "drift_share", "drif
               "new_data", "champion_version", "decision",
               "retraining_needed", "action", "commands", "return_code", "note"]
 ACTION_NUM = {"no_action": 0, "dry_run": 1, "retrained": 2, "failed": 3}
-DECISION_NUM = {"nothing": 0, "alert_only": 1, "retrain_routine": 2, "retrain_urgent": 3, "forced": 4}
+DECISION_NUM = {"nothing": 0, "alert_only": 1, "retrain_routine": 2, "retrain_urgent": 3, "forced": 4,
+                "awaiting_approval": 5, "already_tried": 6}
+RETRAIN_DECISIONS = ("forced", "retrain_routine", "retrain_urgent")
 
 
 def decide(drift, new_data):
@@ -148,7 +156,15 @@ def trigger(key, dry_run=False, force=False, out_dir=OUT_DIR, runner=subprocess.
         notes.append("could not tell whether new data exists: " + str(data.get("note", "")))
 
     decision, reason = ("forced", "retraining was forced by hand") if force else decide(drifted, data.get("new_data"))
-    retrain = decision in ("forced", "retrain_routine", "retrain_urgent")
+    tried = data.get("already_tried")
+    if tried and decision in ("retrain_routine", "retrain_urgent"):     # one build per data version
+        waiting = tried.get("status") == "pending_approval"
+        decision = "awaiting_approval" if waiting else "already_tried"
+        reason = (f"data newer than the champion's exists, and version {tried['version']} was already built "
+                  f"from it ({tried.get('status')}): "
+                  + ("waiting for a person to approve or reject it" if waiting else
+                     "not built again automatically; a person can retry with --force"))
+    retrain = decision in RETRAIN_DECISIONS
     row.update(decision=decision, retraining_needed=1 if retrain else 0)
     note = "; ".join([reason] + notes)
 
@@ -190,6 +206,34 @@ def publish(row, env):
     return "NOT PUBLISHED: Loki did not accept the decision (see the warning above)"
 
 
+def as_markdown(rows):
+    words = {True: "yes", False: "no"}
+    lines = ["### Retraining decisions", "",
+             "| Model | Drift | New data | Decision | Action | Why |", "|---|---|---|---|---|---|"]
+    for r in rows:
+        lines.append(f"| {r['model']} | {words.get(r['drift_detected'], 'not checked')} | {r['new_data']} | "
+                     f"**{r['decision'].replace('_', ' ')}** | {r['action'].replace('_', ' ')} | {r['note']} |")
+    lines += ["", "Table: drift + new data = retrain urgent; new data only = retrain routine; drift only = "
+                  "alert only (nothing new to learn from); neither = nothing. A retrained model is registered "
+                  "as a challenger and waits for a person to approve it."]
+    return "\n".join(lines) + "\n"
+
+
+def write_for_github(rows, ci_retrain):
+    """On GitHub Actions: show the decisions on the run's page and tell the next step which
+    models to retrain (only those the table selected AND the job is allowed to retrain)."""
+    import os
+    if os.getenv("GITHUB_STEP_SUMMARY"):
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
+            f.write(as_markdown(rows))
+    selected = [r["model"] for r in rows
+                if r["decision"] in RETRAIN_DECISIONS and r["action"] == "dry_run" and r["model"] in ci_retrain]
+    if os.getenv("GITHUB_OUTPUT"):
+        with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
+            f.write(f"retrain={','.join(selected)}\n")
+    return selected
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(description="Decide whether to retrain a model, and do it")
     p.add_argument("--model", required=True, choices=model_specs.KEYS + ["all"])
@@ -199,9 +243,12 @@ def main(argv=None):
     p.add_argument("--publish", action="store_true",
                    help="also send the decision to Loki for the shared dashboard (needs LOKI_TOKEN)")
     p.add_argument("--env", default="render", help="with --publish: which API the decision is about")
+    p.add_argument("--ci-retrain", default="",
+                   help="with --dry-run on GitHub: the models the job itself may retrain (e.g. m1,m2,m3). "
+                        "Those the table selected are passed to the next step; others are only recorded")
     a = p.parse_args(argv)
 
-    failed = False
+    failed, rows = False, []
     for key in (model_specs.KEYS if a.model == "all" else [a.model]):
         try:
             row, _ = trigger(key, a.dry_run, a.force, a.out_dir)
@@ -217,7 +264,9 @@ def main(argv=None):
         if row["action"] in ("dry_run", "retrained", "failed"):
             print(f"  commands: {row['commands']}")
         failed = failed or row["action"] == "failed"
+        rows.append(row)
     print(f"logged in {Path(a.out_dir) / 'retraining_log.csv'}")
+    write_for_github(rows, [k.strip() for k in a.ci_retrain.split(",") if k.strip()])
     return 1 if failed else 0
 
 

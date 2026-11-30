@@ -92,7 +92,11 @@ def test_the_committed_exam_tables_can_be_read_for_every_model(cc):
     for key in ("m1", "m2", "m3"):
         skills = cc.exam_skills(key)
         assert skills and all(np.isfinite(v) for v in skills.values())
-    assert cc.exam_skills("m3")["linear_co2"] == pytest.approx(4.26, abs=0.01)   # summary.json's average
+    # the average must agree with what the training script itself wrote in summary.json
+    # (no fixed number here: these files are rewritten by every retraining)
+    summary = json.loads((cc.REPORT_DIR / "m3" / "summary.json").read_text())
+    for recipe, average in summary["average_skill_vs_zero"].items():
+        assert cc.exam_skills("m3")[recipe] == pytest.approx(average, abs=1e-6)
 
 
 # ---------------------------------------------------------------- report card

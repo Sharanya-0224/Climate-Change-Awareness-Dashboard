@@ -1,60 +1,62 @@
 {
   "champion": "linear_co2",
-  "reason": "No challenger passes the rule, so linear_co2 stays. linear_cum_emissions: +0.1 pts, wins 2/3 -> fails; linear_co2_regional: -2.9 pts, wins 1/3 -> fails; linear_co2_per_square: -1.8 pts, wins 1/3 -> fails; hybrid_regional_gbm: -7.8 pts, wins 0/3 -> fails",
+  "reason": "No challenger passes the rule, so linear_co2 stays. linear_cum_emissions: +0.1 pts, wins 2/3 -> fails; linear_co2_regional: -2.9 pts, wins 1/3 -> fails; linear_co2_per_square: -1.8 pts, wins 1/3 -> fails; hybrid_regional_gbm: -7.6 pts, wins 0/3 -> fails",
   "reference_model": "linear_co2",
   "rule": "challenger needs average skill > reference + 5 points and wins at least 2 of 3 exams; eligible: ['linear_cum_emissions', 'linear_co2_regional', 'linear_co2_per_square', 'hybrid_regional_gbm']",
   "average_skill_vs_zero": {
     "baseline_zero": 0.0,
-    "baseline_own_trend": 3.7508147476747316,
-    "natural_only": 0.24141712859864572,
-    "linear_co2": 4.262461069959689,
-    "linear_cum_emissions": 4.3401529447828935,
-    "linear_co2_regional": 1.3549354389901869,
-    "linear_co2_per_square": 2.4899385988132163,
-    "hybrid_regional_gbm": -3.538583365244785
+    "baseline_own_trend": 3.4994941537262014,
+    "natural_only": 0.16940181741276916,
+    "linear_co2": 4.030456961721688,
+    "linear_cum_emissions": 4.083022979526755,
+    "linear_co2_regional": 1.1000290748036068,
+    "linear_co2_per_square": 2.1925410476600202,
+    "hybrid_regional_gbm": -3.583780540516624
   },
+  "final_exam_test_years": "2011-2025",
+  "data_years": "1951-2025",
   "human_cause_check": {
     "test_2011_2024_trend_per_decade": {
-      "actual": 0.24521760797342163,
-      "natural_only": 0.05907221329089549,
-      "linear_co2": 0.18787473585913522
+      "actual": 0.17968603785990936,
+      "natural_only": 0.03774128172659662,
+      "linear_co2": 0.16599250461306841
     },
     "full_1951_2024_trend_per_decade": {
-      "actual": 0.0822380366470199,
+      "actual": 0.0811983282571961,
       "baseline_zero": 0.0,
-      "baseline_own_trend": 0.06908435869309873,
-      "natural_only": -0.0011426974241149758,
-      "linear_co2": 0.08752041939598226,
-      "linear_cum_emissions": 0.09559765707663526,
-      "linear_co2_regional": 0.08746841947319559,
-      "linear_co2_per_square": 0.08790523361479813,
-      "hybrid_regional_gbm": 0.08302809088989288
+      "baseline_own_trend": 0.06910601165029343,
+      "natural_only": -0.0014874726101350077,
+      "linear_co2": 0.08776307939169677,
+      "linear_cum_emissions": 0.09644641114425653,
+      "linear_co2_regional": 0.08770359963952527,
+      "linear_co2_per_square": 0.08817832528311607,
+      "hybrid_regional_gbm": 0.08285640609668851
     }
   },
   "region_holdout": {
     "baseline_zero": {
-      "region_rmse": 1.0135037014767023,
+      "region_rmse": 1.034661100846384,
       "region_skill_vs_zero_pct": 0.0
     },
     "natural_only": {
-      "region_rmse": 0.9571182282581828,
-      "region_skill_vs_zero_pct": 5.56342055153467
+      "region_rmse": 0.9792528251611865,
+      "region_skill_vs_zero_pct": 5.355210091485207
     },
     "linear_co2": {
-      "region_rmse": 0.8876330801579277,
-      "region_skill_vs_zero_pct": 12.419354871164035
+      "region_rmse": 0.9132879252964146,
+      "region_skill_vs_zero_pct": 11.730717956892601
     },
     "linear_cum_emissions": {
-      "region_rmse": 0.8896593947436647,
-      "region_skill_vs_zero_pct": 12.219423229791182
+      "region_rmse": 0.9162773805392845,
+      "region_skill_vs_zero_pct": 11.441787094369161
     },
     "linear_co2_regional": {
-      "region_rmse": 0.8855508393387207,
-      "region_skill_vs_zero_pct": 12.624804620994556
+      "region_rmse": 0.9115019146580805,
+      "region_skill_vs_zero_pct": 11.903335893033528
     },
     "hybrid_regional_gbm": {
-      "region_rmse": 0.9469210229385607,
-      "region_skill_vs_zero_pct": 6.569554550331569
+      "region_rmse": 0.9666953163040677,
+      "region_skill_vs_zero_pct": 6.56889337839397
     }
   },
   "notes": [

@@ -122,3 +122,9 @@ def test_the_workflow_file_is_valid_and_reads_only_secrets():
     for name in ("LOKI_URL", "LOKI_USER", "LOKI_READ_TOKEN", "LOKI_TOKEN"):
         assert env[name] == "${{ secrets." + name + " }}"            # never a value typed into the file
     assert "glc_" not in text                                        # Grafana tokens start with glc_
+    steps = {step.get("name"): step for step in flow["jobs"]["drift"]["steps"]}
+    retrain = steps["Retrain the models the decision selected"]
+    assert "steps.decide.outputs.retrain != ''" in retrain["if"]     # only when the table selected a model
+    assert "--force" not in retrain["run"]                           # the scheduled path never forces
+    assert env["CI_RETRAIN_MODELS"] == "m1,m2,m3"                    # rain is retrained by its owner
+    assert "approve" not in text.replace("approves", "")             # this job never promotes a model

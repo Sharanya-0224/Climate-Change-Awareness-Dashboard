@@ -105,3 +105,68 @@ def test_file_not_in_the_lock_is_fingerprinted_directly(tmp_path, monkeypatch):
     monkeypatch.setitem(data_check.DATA_FILES, "m1", str(data))
     md5, where = data_check.current_fingerprint("m1", tmp_path / "dvc.lock")
     assert md5 == hashlib.md5(data.read_bytes()).hexdigest() and "the file" in where
+
+
+# ---------------------------------------------------------------- was this data already used?
+class Registry:
+    """Aliases, tags and a list of versions, like the real registry."""
+
+    def __init__(self, aliases, tags, can_list=True):
+        self.aliases, self.tags, self.can_list = aliases, tags, can_list
+
+    def get_model_version_by_alias(self, name, alias):
+        if alias not in self.aliases:
+            raise RuntimeError("RESOURCE_DOES_NOT_EXIST: alias not found")
+        return SimpleNamespace(version=self.aliases[alias])
+
+    def get_model_version(self, name, version):
+        return SimpleNamespace(tags=self.tags.get(str(version), {}))
+
+    def search_model_versions(self, query):
+        if not self.can_list:
+            raise RuntimeError("listing is not supported here")
+        return [SimpleNamespace(version=v) for v in self.tags]
+
+
+def test_a_waiting_challenger_built_from_this_data_is_found(lock):
+    registry = Registry({"champion": "2", "challenger": "3"},
+                        {"2": {"data_md5": "old000"}, "3": {"data_md5": "aaa111", "promotion_status": "pending_approval"}})
+    r = data_check.new_data("m3", registry, lock)
+    assert r["new_data"] is True and r["already_tried"] == {"version": "3", "status": "pending_approval"}
+
+
+def test_a_rejected_build_is_found_even_without_an_alias(lock):
+    registry = Registry({"champion": "2"},
+                        {"2": {"data_md5": "old000"}, "3": {"data_md5": "aaa111", "promotion_status": "rejected"}})
+    assert data_check.new_data("m3", registry, lock)["already_tried"] == {"version": "3", "status": "rejected"}
+
+
+def test_a_build_from_other_data_does_not_count(lock):
+    registry = Registry({"champion": "2"},
+                        {"2": {"data_md5": "old000"}, "3": {"data_md5": "zzz999", "promotion_status": "rejected"}})
+    r = data_check.new_data("m3", registry, lock)
+    assert r["new_data"] is True and r["already_tried"] is None
+
+
+def test_if_versions_cannot_be_listed_the_waiting_challenger_is_still_seen(lock):
+    registry = Registry({"champion": "2", "challenger": "3"},
+                        {"2": {"data_md5": "old000"}, "3": {"data_md5": "aaa111", "promotion_status": "pending_approval"}},
+                        can_list=False)
+    assert data_check.new_data("m3", registry, lock)["already_tried"]["version"] == "3"
+
+
+def test_no_new_data_means_nothing_to_look_up(lock):
+    registry = Registry({"champion": "2"}, {"2": {"data_md5": "aaa111"}})
+    r = data_check.new_data("m3", registry, lock)
+    assert r["new_data"] is False and r["already_tried"] is None
+
+
+def test_a_build_rejected_with_rebuild_allowed_does_not_block_the_pipeline(lock):
+    """Rejected because of HOW it was built (e.g. on a laptop): the same data may be built again."""
+    registry = Registry({"champion": "2"},
+                        {"2": {"data_md5": "old000"},
+                         "3": {"data_md5": "aaa111", "promotion_status": "rejected", "rebuild_allowed": "true"}})
+    r = data_check.new_data("m3", registry, lock)
+    assert r["new_data"] is True and r["already_tried"] is None
+    registry.tags["3"]["rebuild_allowed"] = "false"                  # an ordinary rejection still blocks
+    assert data_check.new_data("m3", registry, lock)["already_tried"]["status"] == "rejected"

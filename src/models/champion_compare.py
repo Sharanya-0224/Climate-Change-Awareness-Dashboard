@@ -155,7 +155,8 @@ def compare(key, client=None, report_dir=REPORT_DIR, load_model=None, with_repor
     rc, cmp_ = out["report_card"], out["recipe_comparison"]
     note = f"vs v{champion['version']}: {cmp_['gate']['detail']}"
     if rc.get("available"):
-        note += (f"; v{champion['version']} on unseen {rc['years'][0]}-{rc['years'][-1]}: "
+        span = str(rc["years"][0]) if len(rc["years"]) == 1 else f"{rc['years'][0]}-{rc['years'][-1]}"
+        note += (f"; v{champion['version']} on unseen {span}: "
                  f"skill {rc['skill_vs_zero_pct']:+.1f}%, yearly miss {rc['india_yearly_mae_degC']:.2f} degC")
     out["comparison_note"] = note
     return out

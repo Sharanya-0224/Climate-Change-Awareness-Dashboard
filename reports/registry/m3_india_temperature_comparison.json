@@ -1,0 +1,46 @@
+{
+  "model": "m3",
+  "serving_champion": {
+    "name": "m3_india_temperature",
+    "version": "2",
+    "recipe": "linear_co2",
+    "final_exam_skill_pct": 12.53,
+    "years": "1951-2024",
+    "trained_through": 2024,
+    "data_md5": "df552674d2e4799f5a8f8d1c5dd01b16"
+  },
+  "recipe_comparison": {
+    "candidate_recipe": "linear_co2",
+    "candidate_avg_exam_skill_pct": 4.030456961721688,
+    "serving_recipe": "linear_co2",
+    "serving_avg_exam_skill_pct": 4.030456961721688,
+    "same_recipe": true,
+    "gate": {
+      "gate": "not_worse_than_champion",
+      "passed": true,
+      "detail": "'linear_co2' average exam skill +4.03% vs serving recipe 'linear_co2' +4.03% (same recipe, newer data)",
+      "threshold": ">= +4.03%"
+    }
+  },
+  "report_card": {
+    "available": true,
+    "years": [
+      2025
+    ],
+    "rows": 4128,
+    "rmse_degC": 1.2180901907440176,
+    "rmse_zero_degC": 1.295066547854624,
+    "skill_vs_zero_pct": 5.943814797635194,
+    "india_yearly_mae_degC": 0.1367326199324141,
+    "bias_degC": 0.13673261993241415,
+    "india_yearly": {
+      "2025": {
+        "actual": 0.38614244186046515,
+        "predicted": 0.5228750617928792
+      }
+    },
+    "years_within_0.2degC": 1,
+    "note": "1 new year(s): an honest but small test, read it as indicative"
+  },
+  "comparison_note": "vs v2: 'linear_co2' average exam skill +4.03% vs serving recipe 'linear_co2' +4.03% (same recipe, newer data); v2 on unseen 2025-2025: skill +5.9%, yearly miss 0.14 degC"
+}

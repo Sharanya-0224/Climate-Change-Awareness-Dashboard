@@ -1,7 +1,12 @@
 name: Weekly monitoring
 
-# Steps 1-3 of the retraining loop: check the deployed API for data drift, check
-# whether new data has arrived, and decide what follows, without anybody starting it. Runs every Monday and can be started by hand (Actions tab ->
+# The retraining loop, without anybody starting it:
+#   1. check the deployed API for data drift
+#   2. check whether new data has arrived since each champion was trained
+#   3. decide (drift + new data -> retrain; drift alone -> alert only; ...)
+#   4. retrain the models the decision selected: exams, quality gates, comparison with
+#      the serving champion. A model that passes is registered as a CHALLENGER.
+# It never changes what the live API serves: a person approves a challenger afterwards. Runs every Monday and can be started by hand (Actions tab ->
 # Weekly monitoring -> Run workflow).
 #
 # It reads the last 1,000 predictions per model that the API on Render sent to
@@ -26,6 +31,13 @@ on:
         description: "Send results to the dashboard (and e-mail on drift)"
         type: boolean
         default: true
+      retrain:
+        description: "Really retrain when the decision says so (off = only record the decision)"
+        type: boolean
+        default: true
+      force:
+        description: "Force a retrain of one model whatever the decision: m1, m2 or m3 (normally empty)"
+        default: ""
 
 permissions:
   contents: read
@@ -36,15 +48,20 @@ concurrency:
 
 jobs:
   drift:
-    name: Drift check of the deployed API
+    name: Drift check, decision, retraining
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 60
     env:
       LOKI_URL: ${{ secrets.LOKI_URL }}
       LOKI_USER: ${{ secrets.LOKI_USER }}
       LOKI_READ_TOKEN: ${{ secrets.LOKI_READ_TOKEN }}     # may only read
       LOKI_TOKEN: ${{ secrets.LOKI_TOKEN }}               # may only write
       RAIN_MODEL_DIR: rain_package                        # rain's grid points (region lookup)
+      MLFLOW_TRACKING_URI: ${{ secrets.MLFLOW_TRACKING_URI }}
+      MLFLOW_TRACKING_USERNAME: ${{ secrets.MLFLOW_TRACKING_USERNAME }}
+      MLFLOW_TRACKING_PASSWORD: ${{ secrets.MLFLOW_TRACKING_PASSWORD }}
+      MPLBACKEND: Agg                                     # graphs are drawn to files, there is no screen
+      CI_RETRAIN_MODELS: m1,m2,m3                         # rain is retrained by its owner, not by this job
     steps:
       - name: Get the code
         uses: actions/checkout@v4
@@ -89,30 +106,61 @@ jobs:
           python src/monitoring/weekly_monitor.py --models "$IN_MODELS" --hours "$IN_HOURS" \
             --out-dir monitor_out $PUBLISH
 
-      # Step 2 and 3 of the loop: has new data arrived since each champion was trained, and what
-      # follows from drift + new data (the decision table in retrain_trigger.py).
-      # --dry-run: for now the job only RECORDS the decision; the retrain itself is wired in later.
+      # Steps 2 and 3: has new data arrived since each champion was trained, and what follows
+      # from drift + new data (the decision table in retrain_trigger.py). --dry-run: this step
+      # only DECIDES and records; it hands the models to retrain to the next step.
       - name: "Decide per model: retrain, alert only, or nothing"
+        id: decide
         if: always()
         env:
-          MLFLOW_TRACKING_URI: ${{ secrets.MLFLOW_TRACKING_URI }}
-          MLFLOW_TRACKING_USERNAME: ${{ secrets.MLFLOW_TRACKING_USERNAME }}
-          MLFLOW_TRACKING_PASSWORD: ${{ secrets.MLFLOW_TRACKING_PASSWORD }}
           IN_PUBLISH: ${{ github.event.inputs.publish }}
         run: |
           PUBLISH="--publish"
           if [ "$IN_PUBLISH" = "false" ]; then PUBLISH=""; fi
-          python src/monitoring/retrain_trigger.py --model all --dry-run --out-dir monitor_out $PUBLISH
-          echo "### Decisions" >> "$GITHUB_STEP_SUMMARY"
-          echo '```' >> "$GITHUB_STEP_SUMMARY"
-          cat monitor_out/retraining_log.csv >> "$GITHUB_STEP_SUMMARY"
-          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          python src/monitoring/retrain_trigger.py --model all --dry-run --out-dir monitor_out \
+            --ci-retrain "$CI_RETRAIN_MODELS" $PUBLISH
+
+      # Step 4: the real retraining, only for the models the decision selected.
+      # Training script (exams + champion rule) -> refit on all years -> quality gates ->
+      # comparison with the serving champion -> registered as CHALLENGER. If a gate fails,
+      # nothing is registered and this step is red. The champion is never touched here.
+      - name: Retrain the models the decision selected
+        if: steps.decide.outputs.retrain != '' && github.event.inputs.retrain != 'false'
+        env:
+          RETRAIN: ${{ steps.decide.outputs.retrain }}
+          IN_PUBLISH: ${{ github.event.inputs.publish }}
+        run: |
+          PUBLISH="--publish"
+          if [ "$IN_PUBLISH" = "false" ]; then PUBLISH=""; fi
+          FAILED=0
+          for m in $(echo "$RETRAIN" | tr ',' ' '); do
+            echo "::group::Retraining $m"
+            python src/monitoring/retrain_trigger.py --model "$m" --out-dir monitor_out $PUBLISH || FAILED=1
+            echo "::endgroup::"
+          done
+          exit $FAILED
+
+      # For a demonstration or after a rejected challenger: a person can ask for a retrain
+      # whatever the table says. Recorded as trigger=forced.
+      - name: Forced retrain (only when asked for by hand)
+        if: github.event.inputs.force != ''
+        env:
+          FORCE: ${{ github.event.inputs.force }}
+          IN_PUBLISH: ${{ github.event.inputs.publish }}
+        run: |
+          case "$FORCE" in m1|m2|m3) ;; *) echo "force must be m1, m2 or m3"; exit 2 ;; esac
+          PUBLISH="--publish"
+          if [ "$IN_PUBLISH" = "false" ]; then PUBLISH=""; fi
+          python src/monitoring/retrain_trigger.py --model "$FORCE" --force --out-dir monitor_out $PUBLISH
 
       - name: Keep the reports (Evidently pages and the summary)
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: drift-reports
-          path: monitor_out
+          name: monitoring-run
+          path: |
+            monitor_out
+            reports/models
+            reports/registry
           if-no-files-found: ignore
           retention-days: 30

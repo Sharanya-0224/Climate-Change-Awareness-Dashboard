@@ -183,3 +183,63 @@ def test_the_printed_line_says_no_drift_when_the_check_found_none(tmp_path, fake
     (tmp_path / "m3" / "drift_latest.json").unlink()
     retrain_trigger.main(["--model", "m3", "--dry-run", "--out-dir", str(tmp_path)])
     assert "drift=not checked" in capsys.readouterr().out
+
+
+# ---------------------------------------------------------------- one build per data version
+def WAITING(key):      # new data, and a challenger built from it is waiting for a person
+    return {"new_data": True, "champion_version": "2", "note": "data changed",
+            "already_tried": {"version": "3", "status": "pending_approval"}}
+
+
+def REJECTED(key):     # new data, and the version built from it was turned down
+    return {"new_data": True, "champion_version": "2", "note": "data changed",
+            "already_tried": {"version": "3", "status": "rejected"}}
+
+
+def test_a_waiting_challenger_is_not_built_a_second_time(tmp_path, fake_spec):
+    _drift_result(tmp_path, "m3", True, 0.625)
+    called = []
+    row, _ = retrain_trigger.trigger("m3", out_dir=tmp_path, runner=called.append, data_checker=WAITING)
+    assert row["decision"] == "awaiting_approval" and row["action"] == "no_action" and called == []
+    assert row["retraining_needed"] == 0 and "version 3" in row["note"] and "approve or reject" in row["note"]
+
+
+def test_a_rejected_or_rolled_back_build_is_not_proposed_again(tmp_path, fake_spec):
+    _drift_result(tmp_path, "m3", True, 0.625)
+    called = []
+    row, _ = retrain_trigger.trigger("m3", out_dir=tmp_path, runner=called.append, data_checker=REJECTED)
+    assert row["decision"] == "already_tried" and called == [] and "--force" in row["note"]
+
+
+def test_a_person_can_still_force_a_retry(tmp_path, fake_spec):
+    _drift_result(tmp_path, "m3", True, 0.625)
+    row, _ = retrain_trigger.trigger("m3", force=True, out_dir=tmp_path, data_checker=REJECTED)
+    assert row["decision"] == "forced" and row["action"] == "retrained"
+
+
+# ---------------------------------------------------------------- what the GitHub job is told
+def _rows(*pairs):
+    return [{"model": m, "decision": d, "action": a, "drift_detected": True, "new_data": "yes", "note": "why"}
+            for m, d, a in pairs]
+
+
+def test_only_selected_and_allowed_models_are_handed_to_the_retrain_step(tmp_path, monkeypatch):
+    out, page = tmp_path / "out.txt", tmp_path / "page.md"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(out))
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(page))
+    rows = _rows(("m1", "nothing", "no_action"), ("m2", "alert_only", "no_action"),
+                 ("m3", "retrain_urgent", "dry_run"), ("rain", "retrain_routine", "dry_run"))
+    selected = retrain_trigger.write_for_github(rows, ["m1", "m2", "m3"])
+    assert selected == ["m3"]                                   # rain is its owner's to retrain
+    assert out.read_text() == "retrain=m3\n"
+    text = page.read_text()
+    assert "| m3 | yes | yes | **retrain urgent** | dry run | why |" in text and "| rain |" in text
+
+
+def test_nothing_is_handed_over_when_nothing_was_selected(tmp_path, monkeypatch):
+    out = tmp_path / "out.txt"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(out))
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    rows = _rows(("m3", "awaiting_approval", "no_action"), ("m1", "alert_only", "no_action"))
+    assert retrain_trigger.write_for_github(rows, ["m1", "m2", "m3"]) == []
+    assert out.read_text() == "retrain=\n"

@@ -10,3 +10,7 @@ evidently==0.7.23
 dvc==3.67.1
 PyYAML==6.0.3
 mlflow==3.1.4        # to ask the registry which data the champion was trained on
+# for the retraining step (the training scripts draw graphs and record CPU/memory):
+matplotlib==3.9.4
+psutil==7.2.2
+python-dotenv==1.2.1
